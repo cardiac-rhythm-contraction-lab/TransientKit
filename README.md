@@ -1,12 +1,15 @@
 # TransientKit
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25018760.svg)](https://doi.org/10.5281/zenodo.25018760)
+
 Analysis of voltage and calcium optical-mapping videos: action-potential and calcium-transient durations,
 amplitudes, rise and decay, rhythm (alternans, irregular beats) and signal quality, beat by beat. It analyses one
 video, a whole folder of videos (batch), or a study with groups and conditions (statistics). Every result is a
 folder of plain CSV tables plus one HTML page per recording that opens in any browser.
 
 Windows only. Licence: GPL-3.0-or-later (see `LICENSE`). If you use it in a publication, please cite it
-(`CITATION.cff`). Source: https://github.com/cardiac-rhythm-contraction-lab/TransientKit
+(`CITATION.cff`; DOI [10.5281/zenodo.25018760](https://doi.org/10.5281/zenodo.25018760), which always resolves
+to the latest version). Source: https://github.com/cardiac-rhythm-contraction-lab/TransientKit
 
 ## Install
 

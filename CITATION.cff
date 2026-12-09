@@ -4,6 +4,14 @@ title: "TransientKit: analysis of voltage and calcium optical-mapping videos"
 version: 0.1.0
 date-released: 2026-12-09
 license: GPL-3.0-or-later
+doi: "10.5281/zenodo.25018760"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25018760"
+    description: "All versions (concept DOI)"
+  - type: doi
+    value: "10.5281/zenodo.25018761"
+    description: "Version 0.1.0"
 repository-code: "https://github.com/cardiac-rhythm-contraction-lab/TransientKit"
 type: software
 authors:
