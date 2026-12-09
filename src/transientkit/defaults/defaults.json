@@ -1,0 +1,136 @@
+{
+  "schema_version": "1.0.0",
+  "event_detection": {
+    "prominence_factor": 1.0,
+    "min_distance_ms": 250.0,
+    "smooth_window_ms": 112.0,
+    "local_window_ms": 2000.0,
+    "shoulder_weight": 0.0,
+    "min_concentration": 0.8
+  },
+  "landmarks_and_duration": {
+    "pre_event_ms": 100.0,
+    "post_event_ms": 200.0,
+    "max_apd_search_ms": 1200.0,
+    "turning_noise_sigma": 20.0,
+    "trough_lookback_ms": 300.0,
+    "trough_skip_leading_ms": 0.0,
+    "principal_low_fraction": 0.15,
+    "principal_margin_samples": 1,
+    "principal_extend_continuous": true,
+    "principal_slope_noise_sigma": 1.0,
+    "principal_boundary_margin_samples": 1,
+    "principal_reject_pre_rise_peak": true,
+    "peak_promotion_fraction": 0.05,
+    "onset_rule": "rise_fraction",
+    "onset_rise_fraction": 0.1,
+    "trough_polarity": "upward",
+    "spike_trough_median_ms": 40.0,
+    "spike_trough_amplitude_fraction": 0.25,
+    "spike_trough_noise_sigma": 5.0,
+    "spike_trough_max_width_samples": 2,
+    "crossing_stops_at_next_trough": true,
+    "peak_window_edge_rule": "edge_retry_highest"
+  },
+  "alternans": {
+    "small_threshold": 0.15,
+    "large_threshold": 0.5,
+    "phase_reversal_min_run": 5,
+    "alternation_consistency_min": 0.8
+  },
+  "beat_acceptance": {
+    "unpaced_min_relative_amplitude": null
+  },
+  "normalization": {
+    "lower_percentile": 1.0,
+    "upper_percentile": 99.0
+  },
+  "paced_event_recovery": {
+    "enabled": true,
+    "smooth_window_ms": 30.0,
+    "minimum_gap_cycles": 1.5,
+    "minimum_neighbour_cycles": 0.6,
+    "phase_tolerance_cycles": 0.2,
+    "prominence_noise_sigma": 5.0,
+    "prominence_amplitude_fraction": 0.5,
+    "refinement_samples": 3,
+    "min_snr": 6.0
+  },
+  "signal_quality": {
+    "adc_min": 0,
+    "adc_max": 65535
+  },
+  "signal_qc": {
+    "rule_set_version": "signal_qc_v1",
+    "rules": [
+      {
+        "rule_id": "finite_fraction",
+        "dimension": "integrity",
+        "field": "finite_fraction",
+        "operator": "min",
+        "expected": 0.99,
+        "severity": "exclude_from_confirmatory"
+      },
+      {
+        "rule_id": "signal_dynamic_range",
+        "dimension": "measurement",
+        "field": "dynamic_range",
+        "operator": "min",
+        "expected": 1e-12,
+        "severity": "exclude_from_confirmatory"
+      },
+      {
+        "rule_id": "snr_global_min",
+        "dimension": "measurement",
+        "field": "snr",
+        "operator": "min",
+        "expected": 6.0,
+        "severity": "review_required"
+      },
+      {
+        "rule_id": "saturation_fraction",
+        "dimension": "measurement",
+        "field": "saturation_fraction",
+        "operator": "max",
+        "expected": 0.01,
+        "severity": "review_required"
+      },
+      {
+        "rule_id": "terminal_frame_artifact",
+        "dimension": "integrity",
+        "field": "suspected_terminal_artifact",
+        "operator": "eq",
+        "expected": false,
+        "severity": "review_required"
+      }
+    ]
+  },
+  "transient_detectability": {
+    "enabled": true,
+    "cutoff_hz": 20.0,
+    "filter_order": 4,
+    "window_before_cycle": 0.35,
+    "window_after_cycle": 0.65,
+    "minimum_windows": 3
+  },
+  "kinds": {
+    "voltage": {
+      "duration_prefix": "APD",
+      "beat_acceptance": {
+        "unpaced_min_relative_amplitude": 0.6
+      },
+      "landmarks_and_duration": {
+        "spike_trough_median_ms": 40.0
+      }
+    },
+    "calcium": {
+      "duration_prefix": "CTD",
+      "beat_acceptance": {
+        "unpaced_min_relative_amplitude": 0.6
+      },
+      "landmarks_and_duration": {
+        "spike_trough_median_ms": null
+      }
+    }
+  }
+}

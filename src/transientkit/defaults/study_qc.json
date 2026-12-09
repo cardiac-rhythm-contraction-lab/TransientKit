@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0.0",
+  "rule_set_version": "study_qc_v1",
+  "description": "Confirmatory QC of study mode. Trace rules decide which traces are eligible for confirmatory statistics; failed traces are kept and reported, never deleted. Metric rules withhold single beat metrics. The capture rule counts the expected optical responses as the pulses in the analysed window minus the boundary pulse.",
+  "capture_rule": {
+    "expected_response_count": "pulse_count_minus_one_boundary_pulse",
+    "tolerance_fraction": 0.1,
+    "minimum_tolerance_beats": 1
+  },
+  "capture_phenotype": {
+    "tolerance_fraction": 0.1,
+    "minimum_snr": 6.0
+  },
+  "trace_rules": [
+    {"rule_id": "finite_fraction", "dimension": "integrity", "field": "finite_fraction", "operator": "min", "expected": 0.99, "severity": "exclude_from_confirmatory"},
+    {"rule_id": "signal_dynamic_range", "dimension": "measurement", "field": "dynamic_range", "operator": "min", "expected": 1e-12, "severity": "exclude_from_confirmatory"},
+    {"rule_id": "snr_global_min", "dimension": "measurement", "field": "snr", "operator": "min", "expected": 6.0, "severity": "exclude_from_confirmatory"},
+    {"rule_id": "drift_percent", "dimension": "measurement", "field": "drift_percent", "operator": "between", "expected": [-100.0, 100.0], "severity": "exclude_from_confirmatory"},
+    {"rule_id": "saturation_fraction", "dimension": "measurement", "field": "saturation_fraction", "operator": "max", "expected": 0.01, "severity": "exclude_from_confirmatory"},
+    {"rule_id": "terminal_frame_artifact", "dimension": "integrity", "field": "suspected_terminal_artifact", "operator": "eq", "expected": false, "severity": "exclude_from_confirmatory"},
+    {"rule_id": "approved_manual_qc_exclusion", "dimension": "measurement", "field": "approved_manual_qc_exclusion", "operator": "eq", "expected": false, "severity": "exclude_from_confirmatory"},
+    {"rule_id": "minimum_detected_events", "dimension": "measurement", "field": "event_count", "operator": "min", "expected": 3, "severity": "exclude_from_confirmatory"},
+    {"rule_id": "stable_capture_1_to_1", "dimension": "eligibility", "field": "stable_capture_1_to_1", "operator": "eq", "expected": true, "severity": "exclude_from_confirmatory"},
+    {"rule_id": "rhythm_resolved", "dimension": "eligibility", "field": "rhythm_resolved", "operator": "eq", "expected": true, "severity": "exclude_from_confirmatory"},
+    {"rule_id": "primary_duration_resolution", "dimension": "measurement", "field": "primary_duration_resolved_fraction", "operator": "min", "expected": 0.8, "severity": "review_required"}
+  ],
+  "metric_rules": {
+    "tau_r2_min": 0.8,
+    "tau_r2_applies_to": ["tau", "inverse_tau"]
+  }
+}

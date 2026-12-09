@@ -1,0 +1,26 @@
+# Tests on Windows at every push and pull request (inactive until the repository is on GitHub).
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Check that uv.lock matches pyproject.toml
+        run: uv lock --check
+      - name: Install from uv.lock
+        run: uv sync --frozen --extra test
+      - name: Run the tests
+        run: uv run --frozen --extra test python -m pytest tests -q
+      - name: The launcher imports (as Run.bat starts it)
+        run: uv run --frozen --project . python -c "import importlib.util as u; s = u.spec_from_file_location('run', 'Run.py'); m = u.module_from_spec(s); s.loader.exec_module(m); print('Run.py ok')"

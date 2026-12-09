@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "TransientKit: analysis of voltage and calcium optical-mapping videos"
+version: 0.1.0
+date-released: 2026-12-09
+license: GPL-3.0-or-later
+repository-code: "https://github.com/cardiac-rhythm-contraction-lab/TransientKit"
+type: software
+authors:
+  - family-names: Manzano-Reche
+    given-names: Gabriel
+  - family-names: Hove-Madsen
+    given-names: Leif
+keywords:
+  - optical mapping
+  - action potential duration
+  - calcium transients
+  - voltage imaging
+  - cardiac electrophysiology
