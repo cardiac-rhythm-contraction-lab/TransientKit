@@ -297,7 +297,7 @@ def write_report(path: Path, recording: "Recording", outputs: Mapping[str, "Chan
     html = render(recording, outputs, [_trace_view(o, pulses_ms) for o in outputs.values()], beats, warnings,
                   record, _small_png_uri(roi_png) if roi_png.is_file() else None, roi_text,
                   [(name, name, note) for name, note in FILES.items() if name != "report.html"],
-                  f"TransientKit {__version__}")
+                  f"TransientKit {__version__}", regions_dir=Path(path).parent)
     Path(path).write_text(html, encoding="utf-8")
     return Path(path)
 

@@ -39,6 +39,7 @@ One row per recording × channel. Paths are relative to the study folder. Column
 | `pulses` | file of stimulus pulse times in ms (`.npy` or `.csv`) |
 | `start_frame`, `end_frame` | analysed frames (default: all) |
 | `start_time_ms` | pulse-clock time of `start_frame` (default `start_frame × dt_ms`) |
+| `reference` | optional, used only by the hotspots (see *Region analyses* below): `yes` on the recording whose hotspots are moved onto the other recordings of its preparation; blank or `no` elsewhere |
 
 Example (two channels of one recording):
 
@@ -70,6 +71,26 @@ Optional keys (defaults in `transientkit/study/design.py`, `DEFAULT_EXPERIMENT`)
 frequency found), `protocols`, `multiplicity` (Benjamini–Hochberg families, `minimum_n: 3`), `statistics`
 (`bootstrap_iterations`, report threshold `leave_one_out_report_q: 0.05`), `lock.require_rhythm` (default
 `uniform`: only traces with a regular 1:1 rhythm enter the locked cohort).
+
+### Region analyses (optional)
+
+```yaml
+regions:
+  layers: concentric     # off | concentric (rings) | parallel (bands)
+  n_layers: 5            # 2 to 10
+  edge_exclusion_um: 10  # rings: left out at the ROI edge
+  direction: long_axis   # bands: long_axis | manual (with angle_deg: 0 = vertical bands, left to right)
+  hotspots: true         # the two most active areas H1, H2 (needs a voltage channel)
+```
+
+Every series read from a video gets `layers/` and/or `hotspots/` and the Layers and Hotspots tabs, as in single-video
+mode (a trace file has no pixels: no regions). The regions are measured on the channels read from the same video
+file as the series' first video channel. **Hotspots** are defined once per preparation (the `preparation` column):
+on its first recording read from a video, in `samples.csv` order, or on the recording marked `yes` in the
+`reference` column (one per preparation; its channels must agree). That reference is analysed first and its H1/H2
+are moved onto the other recordings of the preparation by the translation that best overlaps the organoid outlines
+(a recording at another zoom or frame size gets none); when it gives no hotspots, the others say why instead. The choice is written in each `hotspots/regions.json` and in
+`audit.json`. The regions are descriptive: the statistics do not use them.
 
 ## `decisions/`
 

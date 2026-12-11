@@ -16,6 +16,7 @@ from disk.
 from __future__ import annotations
 
 import datetime as _dt
+from pathlib import Path
 from typing import TYPE_CHECKING, Mapping, Sequence
 
 import numpy as np
@@ -24,6 +25,7 @@ import pandas as pd
 from .figure_style import channel_colors
 from .page_style import esc, fmt, indicator, kv_table, page
 from .recording_page import LEVELS, _beat_table, _decimate, average_beat, medians, plain
+from .region_page import region_tabs
 
 if TYPE_CHECKING:  # pragma: no cover
     from .readers import Recording
@@ -75,11 +77,15 @@ def _positions(metrics) -> list[int]:
     return out
 
 
-def channel_metrics(prefix: str) -> list[tuple[str, str, str, str, str]]:
-    """``[(group, group title, column, label, unit)]`` of one channel, in page order."""
+def channel_metrics(prefix: str, extra: Sequence[tuple[str, str, str, str]] = ()) -> list[tuple[str, str, str, str, str]]:
+    """``[(group, group title, column, label, unit)]`` of one channel, in page order. ``extra``: more metrics
+    ``(group, column, label, unit)``, each placed at the end of its group (the region tabs add F0 and dF/F0)."""
 
-    return [(group, title, column.format(p=prefix), label.format(p=prefix), unit)
-            for group, title, metrics in METRIC_GROUPS for column, label, unit in metrics]
+    out = []
+    for group, title, metrics in METRIC_GROUPS:
+        out += [(group, title, column.format(p=prefix), label.format(p=prefix), unit) for column, label, unit in metrics]
+        out += [(group, title, column, label, unit) for g, column, label, unit in extra if g == group]
+    return out
 
 
 def metric_title(label: str, unit: str) -> str:
@@ -112,15 +118,12 @@ def _reason(code, parameters) -> str:
     return plain_beat_reason(code, parameters) if code == "low_relative_amplitude" else plain(code)
 
 
-def channel_data(output: "ChannelOutput", view: "TraceView", beats: pd.DataFrame, color: str) -> dict:
-    """The embedded data of one channel: decimated trace, pulses, beats (with their cycle) and average beat."""
+def beat_rows(output: "ChannelOutput", prefix: str, beats: pd.DataFrame, metrics) -> list[dict]:
+    """The embedded beats of one channel (one region in the region tabs): cycle, beat, time, peak frame, status,
+    reason, the 75 % duration and every metric of ``metrics``."""
 
-    s = output.summary
-    dt = float(s["dt_ms"])
-    start = int(s["window"]["start_frame"])
-    prefix = view.prefix
-    metrics = channel_metrics(prefix)
-    values, step = _decimate(view.signal)
+    dt = float(output.summary["dt_ms"])
+    start = int(output.summary["window"]["start_frame"])
     rows = []
     for b in beats.to_dict("records"):
         event = _num(b.get("event_frame_trace"))
@@ -133,6 +136,24 @@ def channel_data(output: "ChannelOutput", view: "TraceView", beats: pd.DataFrame
             "v75": _num(b.get(f"{prefix}75")),
             "m": {column: _num(b.get(column)) for _, _, column, _, _ in metrics},
         })
+    return rows
+
+
+def chart_series(prefix: str, metrics) -> list[list]:
+    """Chart series of one channel: ``[column, label, unit, dash, marker]``."""
+
+    return [[column, label, unit, *line_style(prefix, column, i)]
+            for i, (_, _, column, label, unit) in zip(_positions(metrics), metrics)]
+
+
+def channel_data(output: "ChannelOutput", view: "TraceView", beats: pd.DataFrame, color: str) -> dict:
+    """The embedded data of one channel: decimated trace, pulses, beats (with their cycle) and average beat."""
+
+    prefix = view.prefix
+    metrics = channel_metrics(prefix)
+    dt = float(output.summary["dt_ms"])
+    values, step = _decimate(view.signal)
+    rows = beat_rows(output, prefix, beats, metrics)
     avg = average_beat(view)
     if avg is not None:
         med = medians(view)
@@ -143,8 +164,7 @@ def channel_data(output: "ChannelOutput", view: "TraceView", beats: pd.DataFrame
             "pulses": None if view.pulses_frames is None else [round(float(p), 2) for p in view.pulses_frames],
             "beats": rows, "avg": avg, "rhythm": view.rhythm_class,
             # chart series: [column, label, unit, dash, marker]
-            "series": [[column, label, unit, *line_style(prefix, column, i)]
-                       for i, (_, _, column, label, unit) in zip(_positions(metrics), metrics)]}
+            "series": chart_series(prefix, metrics)}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -174,7 +194,9 @@ def header_rows(views: Sequence["TraceView"], outputs: Sequence["ChannelOutput"]
 
 
 def cycle_table(beats: pd.DataFrame, outputs: Sequence["ChannelOutput"], views: Sequence["TraceView"],
-                colors: Mapping[str, str]) -> str:
+                colors: Mapping[str, str], *, box_id: str = "cycle-box", row_attr: str = "data-cyc",
+                extra: Sequence[tuple[str, str, str, str]] = (), caption: str = "Beats",
+                digits: Mapping[str, int] | None = None) -> str:
     """The beats, one panel per channel side by side (stacked in a narrow window; one channel: full width).
 
     Each panel is a table of that channel's metrics in groups (timing, durations, relaxation, rates, amplitude),
@@ -182,7 +204,11 @@ def cycle_table(beats: pd.DataFrame, outputs: Sequence["ChannelOutput"], views: 
     the panels line up; the panels scroll down together and sideways each on its own. Frozen on the left of each
     panel: the cycle, with the channel's marker (filled: beat included; open: excluded, the reason on hover), and
     the time of the channel's beat. Grey row: that channel's beat is excluded. A value that is not measured shows
-    its status and reason on hover."""
+    its status and reason on hover.
+
+    The region tabs reuse it with their own ``box_id``, a row attribute of their own (``row_attr``, so a click on a
+    row stays in that tab), ``extra`` metrics (see ``channel_metrics``), ``caption`` (``"Beats of L1"``) in the
+    labels and ``digits`` per column (the unit's digits otherwise)."""
 
     if not len(beats):
         return '<p class="nodata">No beat was detected.</p>'
@@ -192,7 +218,7 @@ def cycle_table(beats: pd.DataFrame, outputs: Sequence["ChannelOutput"], views: 
     for output, view in zip(outputs, views):
         cols = [("b", "#", "", "id")]
         cols += [(column, metric_title(label, unit), unit, group) for group, _, column, label, unit
-                 in channel_metrics(view.prefix)]
+                 in channel_metrics(view.prefix, extra)]
         starts = {i for i in range(1, len(cols)) if cols[i][3] != cols[i - 1][3]}
         bands = ['<th class="plain fz fzl mg-id" scope="colgroup" colspan="2"><span class="stk">Cycle</span></th>',
                  '<th class="plain mg-id" scope="colgroup">Beat</th>']
@@ -215,7 +241,7 @@ def cycle_table(beats: pd.DataFrame, outputs: Sequence["ChannelOutput"], views: 
                          '<td class="n fz fzl na" data-v="">–</td>']
                 cells += [f'<td class="n {"gs " if i in starts else ""}mg-{g} na" data-v="">–</td>'
                           for i, (_, _, _, g) in enumerate(cols)]
-                body.append(f'<tr data-cyc="{cycle}" class="none" tabindex="0">' + "".join(cells) + "</tr>")
+                body.append(f'<tr {row_attr}="{cycle}" class="none" tabindex="0">' + "".join(cells) + "</tr>")
                 continue
             ok = bool(row["accepted"])
             why = _reason(row.get("exclusion_reason"), output.result.parameters)
@@ -236,19 +262,19 @@ def cycle_table(beats: pd.DataFrame, outputs: Sequence["ChannelOutput"], views: 
                     text = None if v is None else str(int(v))
                 else:
                     v = _num(row.get(key))
-                    text = None if v is None else fmt(v, DIGITS.get(unit, 2))
+                    text = None if v is None else fmt(v, (digits or {}).get(key, DIGITS.get(unit, 2)))
                 note = "; ".join(x for x in (excluded, _status_note(row, key) if key != "b" else "") if x)
                 tip = f' title="{esc(title + ": " + note if key != "b" and note else note)}"' if note else ""
                 cells.append(f'<td class="n {cls}"{tip} data-v="{"" if v is None else repr(float(v))}">{text or "–"}</td>')
-            body.append(f'<tr data-cyc="{cycle}"{"" if ok else " class=\"out\""} tabindex="0">' + "".join(cells) + "</tr>")
+            body.append(f'<tr {row_attr}="{cycle}"{"" if ok else " class=\"out\""} tabindex="0">' + "".join(cells) + "</tr>")
         panels.append(
-            f'<section class="cpanel" style="--cc:{colors[output.name]}" aria-label="Beats of {esc(output.name)}">'
+            f'<section class="cpanel" style="--cc:{colors[output.name]}" aria-label="{esc(caption)} of {esc(output.name)}">'
             f'<p class="cph ch-{esc(output.kind)}"><span class="sw" style="background:{colors[output.name]}"></span> '
             f'{esc(output.name)} {esc(output.kind)}</p>'
-            f'<div class="tbox cscroll"><table class="cyc" aria-label="Beats of {esc(output.name)} by cycle" '
+            f'<div class="tbox cscroll"><table class="cyc" aria-label="{esc(caption)} of {esc(output.name)} by cycle" '
             f'data-frozen="2"><thead><tr class="grp">{"".join(bands)}</tr><tr>{"".join(heads)}</tr></thead>'
             f'<tbody>{"".join(body)}</tbody></table></div></section>')
-    return f'<div class="cpanels" id="cycle-box">{"".join(panels)}</div>'
+    return f'<div class="cpanels" id="{esc(box_id)}">{"".join(panels)}</div>'
 
 
 def done_table(outputs: Sequence["ChannelOutput"], views: Sequence["TraceView"], window_given) -> str:
@@ -512,11 +538,16 @@ var rz=null;window.addEventListener("resize",function(){clearTimeout(rz);rz=setT
 draw();
 """
 
-def series_controls(outputs: Sequence["ChannelOutput"], views: Sequence["TraceView"], colors: Mapping[str, str]) -> str:
+def series_controls(outputs: Sequence["ChannelOutput"], views: Sequence["TraceView"], colors: Mapping[str, str],
+                    *, attr: str = "data-series", sid: str = "series",
+                    extra: Sequence[tuple[str, str, str, str]] = ()) -> str:
     """The chart's variables, grouped as the beat table (timing, durations, relaxation, rates, amplitude): one row
-    per metric, one checkbox per channel (in the channel's colour); the 75 % duration is ticked at first."""
+    per metric, one checkbox per channel (in the channel's colour); the 75 % duration is ticked at first.
 
-    per_channel = [(o, v, channel_metrics(v.prefix)) for o, v in zip(outputs, views)]
+    The region tabs reuse it with an attribute (``attr``) and id prefix (``sid``) of their own and ``extra``
+    metrics."""
+
+    per_channel = [(o, v, channel_metrics(v.prefix, extra)) for o, v in zip(outputs, views)]
     if not per_channel:
         return ""
     head = "".join(f'<span class="chk" title="{esc(o.name)} {esc(o.kind)}"><span class="sw" style="background:'
@@ -537,11 +568,11 @@ def series_controls(outputs: Sequence["ChannelOutput"], views: Sequence["TraceVi
             boxes = []
             for output, view, metrics in per_channel:
                 column, label = metrics[i][2], metrics[i][3]
-                sid = f"series-{output.name}-{column}".replace(" ", "_")
+                box_id = f"{sid}-{output.name}-{column}".replace(" ", "_")
                 checked = " checked" if column == f"{view.prefix}75" else ""
-                boxes.append(f'<span class="chk"><input type="checkbox" id="{esc(sid)}" style="accent-color:'
+                boxes.append(f'<span class="chk"><input type="checkbox" id="{esc(box_id)}" style="accent-color:'
                              f'{colors[output.name]}" aria-label="{esc(output.name)} {esc(metric_title(label, unit))}" '
-                             f'data-series="{esc(output.name)}:{esc(column)}" data-unit="{esc(unit)}"{checked}></span>')
+                             f'{attr}="{esc(output.name)}:{esc(column)}" data-unit="{esc(unit)}"{checked}></span>')
             unit_text = f' <span class="mu">{esc(unit)}</span>' if unit and unit != "R2" else ""
             rows.append(f'<div class="mrow"><span class="ml">{swatch}{esc(" / ".join(labels))}{unit_text}</span>'
                         f'{"".join(boxes)}</div>')
@@ -552,9 +583,11 @@ def series_controls(outputs: Sequence["ChannelOutput"], views: Sequence["TraceVi
 def render(recording: "Recording", outputs: Mapping[str, "ChannelOutput"], views: Sequence["TraceView"],
            beats: pd.DataFrame, warnings: Sequence[str], record: list[tuple[str, str]], roi_image: str | None,
            roi_text: str, links: list[tuple[str, str, str]], version: str, created: str | None = None,
-           done: str | None = None, decisions: str | None = None) -> str:
+           done: str | None = None, decisions: str | None = None, regions_dir: Path | str | None = None) -> str:
     """The page. ``done`` replaces the "what was done" table (study series); ``decisions`` adds a card of
-    reviewer decisions before the notes."""
+    reviewer decisions before the notes. ``regions_dir`` is the results folder: its ``layers/`` and ``hotspots/``
+    folders, when present, add the Layers and Hotspots tabs (see ``region_page``); without them the page is the
+    same, byte for byte."""
 
     created = created or _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     outs = list(outputs.values())
@@ -607,9 +640,15 @@ def render(recording: "Recording", outputs: Mapping[str, "ChannelOutput"], views
     if not outs:
         rec = ['<p class="nodata">No channel of this recording was measured.</p>']
     meta = [(k, v) for k, v in record if k in ("Frequency",)]
+    tabs, panels, script, css = [("rec", "Recording"), ("ana", "Analysis")], ["".join(rec), "".join(ana)], SCRIPT, PAGE_CSS
+    regions = region_tabs(regions_dir, outs, views, colors) if regions_dir is not None else None
+    if regions is not None:
+        tabs, panels = tabs + regions.tabs, panels + regions.panels
+        data["regions"] = regions.data
+        script, css = script + regions.script, css + "\n" + regions.css
     html = page(title=f"{recording.stem} — TransientKit", name=recording.stem, subtitle=esc(recording.path), meta=meta,
-                version=version, indicators=header_rows(views, outs, colors), tabs=[("rec", "Recording"), ("ana", "Analysis")],
-                panels=["".join(rec), "".join(ana)], data=data, script=SCRIPT,
+                version=version, indicators=header_rows(views, outs, colors), tabs=tabs,
+                panels=panels, data=data, script=script,
                 foot=f"Written {esc(created)} by {esc(version)}. Every value comes from the measured tables; the "
                      "average beat and the drawing of long traces are display aids.")
-    return html.replace("</head>", PAGE_CSS + "\n</head>", 1)
+    return html.replace("</head>", css + "\n</head>", 1)

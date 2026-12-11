@@ -1,10 +1,11 @@
 """One look for the figures of a recording: the same colour per channel in the HTML page and in the PNG files.
 
-Paper style: white background, no grid, only the left and bottom axes, Arial (Helvetica, then DejaVu Sans when
-neither is installed) at 7-9 pt, axis labels with units. Static figures are saved as PNG at 300 dpi.
-Colours are from the Okabe-Ito colour-blind-safe palette: voltage blue, calcium
-vermillion; a second channel of the same kind gets sky blue or orange, any other channel bluish green or reddish
-purple.
+The style is the lab's Estilo Cardiaco ``PaperFigure`` (``transientkit.style.paper_rc``): white background, no
+grid, only the left and bottom axes (0.75 pt, ``data-ink``), Arial (Helvetica, then DejaVu Sans when neither is
+installed) at 9/8/7 pt for titles, labels and ticks, axis labels with units, PNG at 300 dpi. The channel colours
+are the tokens' data colours of the light theme (Okabe-Ito, colour-blind safe): voltage blue, calcium vermillion; a
+second channel of the same kind gets sky blue or orange, any other channel bluish green, reddish purple, then
+``data-ink``. The granate of the style never colours a figure.
 """
 
 from __future__ import annotations
@@ -12,8 +13,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Sequence
 
-KIND_COLORS = {"voltage": ("#0072B2", "#56B4E9"), "calcium": ("#D55E00", "#E69F00")}
-OTHER_COLORS = ("#009E73", "#CC79A7", "#000000")
+from .style import colors as _token_colors, paper_rc
+
+_DATA = _token_colors("light")
+KIND_COLORS = {"voltage": (_DATA["data-voltage"], _DATA["data-voltage-2"]),
+               "calcium": (_DATA["data-calcium"], _DATA["data-calcium-2"])}
+OTHER_COLORS = (_DATA["data-3"], _DATA["data-4"], _DATA["data-ink"])
 
 
 def channel_colors(channels: Sequence[tuple[str, str]]) -> dict[str, str]:
@@ -34,15 +39,9 @@ def channel_colors(channels: Sequence[tuple[str, str]]) -> dict[str, str]:
     return out
 
 
-PAPER_RC = {
-    "font.family": "sans-serif", "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"], "font.size": 8,
-    "axes.titlesize": 8, "axes.labelsize": 8, "xtick.labelsize": 7, "ytick.labelsize": 7, "legend.fontsize": 7,
-    "axes.spines.top": False, "axes.spines.right": False, "axes.grid": False, "axes.linewidth": 0.6,
-    "xtick.major.width": 0.6, "ytick.major.width": 0.6, "xtick.major.size": 2.5, "ytick.major.size": 2.5,
-    "xtick.direction": "out", "ytick.direction": "out", "lines.linewidth": 0.8,
-    "figure.facecolor": "white", "axes.facecolor": "white", "savefig.facecolor": "white",
-    "pdf.fonttype": 42,
-}
+# PaperFigure from the tokens; the tick marks (length and direction) are not in it and keep TransientKit's.
+PAPER_RC = {**paper_rc(), "xtick.major.size": 2.5, "ytick.major.size": 2.5, "xtick.direction": "out",
+            "ytick.direction": "out"}
 DPI = 300
 
 

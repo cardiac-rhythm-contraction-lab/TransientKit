@@ -1,0 +1,48 @@
+{
+  "analysis": "layers",
+  "geometry": "concentric",
+  "n_layers": 5,
+  "edge_exclusion_um": 0.0,
+  "direction": null,
+  "angle_deg": null,
+  "regions": [
+    {
+      "label": "L1",
+      "n_px": 288,
+      "area_um2": 288.0,
+      "depth_from": 0.0,
+      "depth_to": 0.2
+    },
+    {
+      "label": "L2",
+      "n_px": 216,
+      "area_um2": 216.0,
+      "depth_from": 0.2,
+      "depth_to": 0.4
+    },
+    {
+      "label": "L3",
+      "n_px": 164,
+      "area_um2": 164.0,
+      "depth_from": 0.4,
+      "depth_to": 0.6
+    },
+    {
+      "label": "L4",
+      "n_px": 92,
+      "area_um2": 92.0,
+      "depth_from": 0.6,
+      "depth_to": 0.8
+    },
+    {
+      "label": "L5",
+      "n_px": 37,
+      "area_um2": 37.0,
+      "depth_from": 0.8,
+      "depth_to": 1.0
+    }
+  ],
+  "um_per_px": 1.0,
+  "binning": 1,
+  "version": "TransientKit 0.1.0 (fixture)"
+}

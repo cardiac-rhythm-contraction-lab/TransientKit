@@ -254,13 +254,36 @@ def _json(obj):
     return value(obj) if not isinstance(obj, (dict, list)) else obj
 
 
-def write_audit(path: Path, study: Study, work: Path, summary_rows: list[dict], counts: dict, config=None) -> Path:
+def write_audit(path: Path, study: Study, work: Path, summary_rows: list[dict], counts: dict, config=None,
+                regions: dict | None = None) -> Path:
+    """``audit.json``. With region analyses (``regions``: per recording what ``study.regions.write_regions`` did) it
+    also has ``regions``: the options, the reference recording of each preparation and how it was chosen, and per
+    recording its region folders, hotspots and notes."""
+
     import re
 
     document = build_audit(study, work, summary_rows, counts, config)
+    if regions is not None:
+        document["regions"] = _regions_audit(study, regions)
     text = json.dumps(document, indent=1, allow_nan=False)
     # arrays of plain values (table rows, beat lists) on one line; JSON strings hold no raw newline, so only the
     # layout changes
     text = re.sub(r"\[\n\s*([^\[\]{}]*?)\n\s*\]", lambda m: "[" + re.sub(r"\n\s*", " ", m.group(1)) + "]", text)
     Path(path).write_text(text + "\n", encoding="utf-8")
     return Path(path)
+
+
+def _regions_audit(study: Study, regions: dict) -> dict:
+    options = study.regions
+    references = {}
+    for record in regions.values():
+        h = record.get("hotspots")
+        if h and h.get("role") == "reference":
+            references[h["preparation"]] = {"reference_series": h["reference_series"], "source": h["source"]}
+        elif h:
+            references.setdefault(h["preparation"], {"reference_series": h["reference_series"],
+                                                     "source": h["source"]})
+    return {"options": {"layers": options.layers, "n_layers": options.n_layers,
+                        "edge_exclusion_um": options.edge_exclusion_um, "direction": options.direction,
+                        "angle_deg": options.angle_deg, "hotspots": options.hotspots},
+            "references": references, "series": regions}

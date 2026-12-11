@@ -28,7 +28,8 @@ only with them: newer numpy, scipy or pandas change the last digits of floats (r
 
 ## What you can analyse
 
-`Run.bat` first asks what to open:
+`Run.bat` opens one settings window ([docs/launcher.md](docs/launcher.md)): you choose what to analyse with
+*File…* or *Folder…*, the window says what it found and asks only what applies, and you press **Run**.
 
 | You choose | What happens |
 |---|---|
@@ -37,28 +38,35 @@ only with them: newer numpy, scipy or pandas change the last digits of floats (r
 | **a batch folder**: a folder holding several recordings (acquisition folders, BV exports, `.lif` files — every video series of each —, `.tif`, `.npy`) | every recording is analysed with the same settings; one page per recording and an index page |
 | **a study folder**: a folder with `samples.csv` and `experiment.yaml` | the study: groups × conditions, statistics, one folder per series (like a single video) and a study index |
 
+Optional **analyses by region** (layers of the ROI, the two most active areas H1 and H2) add a Layers and a Hotspots
+tab to the page of each recording, in every mode; the main analysis does not change.
+
 ### One video
 
-1. Choose the file or acquisition folder (for a `.lif` file, the series).
-2. **Say what each channel records**: voltage, calcium, transmission / reference (a bright-field image of the
-   preparation), or ignore. A channel whose image looks like transmission is proposed as reference. The answers
-   are remembered for the next time.
-3. **Options**: frame period (only when the file does not state it); stimulus pulses (from the recording, none, or
-   a CSV of pulse times in ms); an optional analysis window in ms; the ROI proposal; 2×2 binning.
-   *Without stimulus pulses, give an analysis window that covers only the beating part:* on noisy voltage traces
-   beat detection can fail otherwise.
-4. **Where to save**: the results go in a new folder inside the folder you confirm. The proposal is the folder of
-   the recording when it is on a local drive you can write to; for recordings on a network or read-only drive
-   (a shared data copy, for example) it is `Documents\transientkit_results`, and TransientKit never writes on that
-   drive.
-5. **The ROI window** shows the proposed region of interest (cyan) and the background region used for background
+1. **What to analyse**: *File…* for a video file, *Folder…* for an acquisition folder. The window reads it and says
+   what it found (channels, frames, frame period); for a `.lif` file pick the series in the *Series* list.
+2. **Channels and region of interest**: say what each channel records — voltage, calcium, transmission /
+   reference (a bright-field image of the preparation), or ignore. A channel whose image looks like transmission is
+   proposed as reference. Then the frame period (only when the file does not state it), the ROI proposal and 2×2
+   binning.
+3. **Stimulation and time window**: stimulus pulses (from the recording, none, or a CSV of pulse times in ms) and
+   an optional analysis window in ms. *Without stimulus pulses, give an analysis window that covers only the
+   beating part:* on noisy voltage traces beat detection can fail otherwise (the window warns).
+4. **Where to save**: the results go in a new folder inside the folder shown. The proposal is the folder of the
+   recording when it is on a local drive you can write to; for recordings on a network or read-only drive (a shared
+   data copy, for example) it is `Documents\transientkit_results`, and TransientKit never writes on that drive.
+5. **Extra analyses by region** (optional, closed until you open it): split the ROI into rings or parallel bands,
+   and/or find the hotspots H1 and H2 (it needs a voltage channel).
+6. Press **Run** (Enter). Every problem is said under its field and keeps Run disabled; the line beside Run says
+   what will be analysed and where the results go. The answers are remembered for the next time.
+7. **The ROI window** shows the proposed region of interest (cyan) and the background region used for background
    subtraction (yellow dashed). Buttons (or keys): *Accept* (Enter), *Full frame* (F), *Polygon* (P, click the
    corners, Enter), *Electrodes* (E, click the 4 ends of two electrodes), *Automatic* (A: the automatic proposal of
    the current mode — the electrode proposal when marking electrodes, otherwise the object mask), *Reference*
    (C: use another channel's image for the object mask), *Undo* (Backspace), *Cancel* (Q/Esc: nothing is written).
    The automatic object mask needs a transmission / reference image; without one the ROI is the full frame and the
    window says so.
-6. The analysis runs (progress in the black window) and the page opens in your browser. A final message says
+8. The analysis runs (progress in the black window) and the page opens in your browser. A final message says
    *Done*, or lists in plain words what needs your attention: beats left out of the measurements, beats that do
    not match the stimulus pulses, very few beats, or a full-frame ROI for lack of a reference image.
 
@@ -68,12 +76,20 @@ beside the recording); the report says which saved file was reused.
 
 ### A batch folder
 
-Choose a folder with several recordings. The options are asked once (channels are matched by name) and apply to
-every recording; you can tick *Show each ROI for review*, otherwise each recording uses its saved ROI or the
-automatic proposal. The results folder `<folder>_batch_<date-time>` holds one results folder per recording, an
-`index.html` (one row per recording: ROI thumbnail, status — done, check, failed or skipped —, beats, frequency,
-rhythm and what to check, each linked to its page) and `batch.csv` (the same rows). A recording that fails is listed
-with its error and the batch goes on. Batch mode computes no statistics.
+Choose a folder with several recordings (*Folder…*). The settings are asked once (channels are matched by name) and
+apply to every recording; you can tick *Show each ROI before analysing it*, otherwise each recording uses its saved
+ROI or the automatic proposal. The results folder `<folder>_batch_<date-time>` holds one results folder per
+recording, an `index.html` (one row per recording: ROI thumbnail, status — done, check, failed or skipped —, beats,
+frequency, rhythm and what to check, each linked to its page) and `batch.csv` (the same rows). A recording that
+fails is listed with its error and the batch goes on. Batch mode computes no statistics.
+
+The region analyses apply to every recording of the batch. **Hotspots** are found once per preparation and moved
+onto its other recordings: a `.lif` file is one preparation (its video series), and its **reference series** is
+its first video series with the widest view (the largest pixel size) unless you choose another one in the window
+(one selector per `.lif` file, shown when hotspots are on) or in a `references.csv` in the batch folder (columns
+`file`, `reference_series`). The hotspots are moved by the shift that best overlaps the organoid outlines; a series
+at another zoom or frame size gets none (its folder says why). Any other recording is its own reference. The index
+links each recording to its region tabs and says which reference its hotspots come from.
 
 ### A study folder
 
@@ -94,6 +110,11 @@ Contrasts: group vs group per condition (exact rank-sum), condition within prepa
 paired deltas) and the group difference of those deltas; q-values are Benjamini–Hochberg within the declared
 families (table × dose scheme × metric, primary metrics pooled, n ≥ 3). A contrast without q below 0.05 is
 reported as *not detected*, which is not *no difference*.
+
+A study can also have region analyses (a `regions` section in `experiment.yaml`): every series read from a video
+gets the Layers and Hotspots tabs; hotspots are defined on one recording of each preparation (by default its first
+one; a `reference` column in `samples.csv` chooses another). They are descriptive: no statistics are computed on
+them.
 
 ## Try it on synthetic examples
 
@@ -131,10 +152,12 @@ result = analyze_video("recording.lif", series="Series030",
 print(result.report)
 
 batch = analyze_batch("D:/data/day1", channels={"Ch0": "voltage", "Ch1": "calcium", "Ch2": "reference"},
-                      pulses=None, binning=2, results_in="D:/analysis")
+                      pulses=None, binning=2, results_in="D:/analysis",
+                      layers="concentric", hotspots=True,                      # optional region analyses
+                      references={"Org_01.lif": "Series029"})                  # optional reference series
 print(batch.index, batch.count("failed"))
 
-study = analyze_study("my_study")
+study = analyze_study("my_study")                   # regions: experiment.yaml, or regions={"hotspots": True}
 print(study.report)
 ```
 

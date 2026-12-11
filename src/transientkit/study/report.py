@@ -159,6 +159,10 @@ def _series_table(study: Study, out_dir: Path, work: Path, folders: dict) -> tup
         counts["pages"] += exists
         href = f"{SERIES_DIR}/{esc(folder)}/report.html" if exists else ""
         link = f'<a href="{href}">{esc(recording)}</a>' if exists else esc(recording)
+        tabs = [f'<a href="{href}#{tab}">{label}</a>' for name, tab, label in
+                (("layers", "lay", "Layers"), ("hotspots", "hot", "Hotspots")) if exists and (base / name).is_dir()]
+        if tabs:
+            link += '<br><span class="sub">' + " · ".join(tabs) + "</span>"
         thumbs = []
         if base is not None:
             for name, alt, width in (("trace.png", "traces", 150), ("roi.png", "ROI", 60)):

@@ -112,3 +112,12 @@ def test_config_kind_mismatch_is_rejected():
     trace, _ = paced(n_beats=5)
     with pytest.raises(ValueError):
         measure_trace(trace, DT, "voltage", config=load_config("calcium"))
+
+
+def test_flat_trace_without_beats_measures():
+    """A trace with no beat (flat) used to raise KeyError 'metric_name' (empty per-trace metric table)."""
+
+    result = measure_trace(np.full(1000, 1000.0), DT, "voltage")
+    assert len(result.beats) == 0
+    quality = result.metric_quality if isinstance(result.metric_quality, dict) else result.metric_quality.iloc[0]
+    assert quality["primary_duration_total_count"] == 0 and quality["tau_r2_measured_count"] == 0

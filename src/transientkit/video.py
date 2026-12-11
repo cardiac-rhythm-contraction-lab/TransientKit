@@ -73,6 +73,12 @@ class VideoResult:
     channels: dict[str, ChannelOutput]
     roi_files: dict[str, Path]
     warnings: list[str] = field(default_factory=list)
+    regions: dict[str, Path] = field(default_factory=dict)
+    # in memory only: the hotspots of this recording (``regions.hotspots.HotspotsResult``), the reference of the
+    # other series of its preparation in batch mode
+    hotspots: object = field(default=None, repr=False)
+    # a region analysis that raised: analysis name ("layers", "hotspots") -> the reason written in its regions.json
+    region_errors: dict[str, str] = field(default_factory=dict)
 
 
 def window_from_ms(window_ms: Sequence[float] | None, dt_ms: float, n_frames: int) -> tuple[int, int] | None:
@@ -318,6 +324,14 @@ def analyze_video(
     electrode_margin_px: float = R.ELECTRODE_MARGIN_PX,
     roi_chooser: RoiChooser | None = None,
     progress: Callable[[str], None] | None = None,
+    layers: str | None = "off",
+    n_layers: int = 5,
+    edge_exclusion_um: float = 10.0,
+    direction: str = "long_axis",
+    angle_deg: float | None = None,
+    hotspots: bool = False,
+    hotspot_reference=None,
+    hotspot_choice: Mapping | None = None,
 ) -> VideoResult:
     """Analyse one video. See the module docstring for the outputs.
 
@@ -343,22 +357,37 @@ def analyze_video(
     the output folder unless ``roi_dir`` names another folder. Nothing is
     written before the ROI is chosen: a cancelled ROI window
     (``RoiCancelled``) leaves no file behind.
+
+    Region analyses (optional; with both off the outputs are those of 0.1.0): ``layers`` ``"off"`` (or
+    ``None``), ``"concentric"`` (rings of equal relative depth after leaving out the outer
+    ``edge_exclusion_um``) or ``"parallel"`` (equal-width bands across the ROI along ``direction``:
+    ``"long_axis"`` of the mask or ``"manual"`` with ``angle_deg``, 0 = vertical bands left to right), with
+    ``n_layers`` from 2 to 10, writes ``layers/``; ``hotspots=True`` writes ``hotspots/`` (the two most active
+    areas, H1 and H2; ``hotspot_reference`` (a ``HotspotReference``) and ``hotspot_choice`` (the reference series of
+    the preparation and how it was chosen, written in ``regions.json``) are for batch and study modes and stay
+    ``None`` for one video). Both
+    are measured on the beats of the whole ROI and written before the report, which shows them as tabs; see
+    ``docs/outputs.md``.
     """
 
     say = progress or (lambda message: None)
+    regions = region_options(layers, n_layers=n_layers, edge_exclusion_um=edge_exclusion_um, direction=direction,
+                             angle_deg=angle_deg, hotspots=hotspots, hotspot_reference=hotspot_reference,
+                             hotspot_choice=hotspot_choice)
     path = Path(path)
     recording = open_recording(path, series=series, dt_ms=dt_ms, um_per_px=um_per_px)
     try:
         if out_dir is None and results_in is not None:
             out_dir = results_dir_in(results_in, recording.stem)
         return _analyze(recording, path, channels, roi, pulses, window_ms, config, out_dir, binning,
-                        subtract_background, electrode_margin_px, roi_chooser, say, roi_dir)
+                        subtract_background, electrode_margin_px, roi_chooser, say, roi_dir, regions)
     finally:
         recording.close()
 
 
 def _analyze(recording: Recording, path: Path, channels, roi, pulses, window_ms, config, out_dir, binning,
-             subtract_background, electrode_margin_px, roi_chooser, say, roi_dir=None) -> VideoResult:
+             subtract_background, electrode_margin_px, roi_chooser, say, roi_dir=None,
+             regions: "RegionOptions | None" = None) -> VideoResult:
     from .figure_style import channel_colors
     from .report import _trace_view, write_average_png, write_report, write_roi_png, write_trace_png
 
@@ -468,10 +497,147 @@ def _analyze(recording: Recording, path: Path, channels, roi, pulses, window_ms,
     write_trace_png(out / "trace.png", outputs, recording.dt_ms, pulse_times)
     write_average_png(out / "average_beat.png", [(_trace_view(o, pulse_times), color) for o, color in zip(
         outputs.values(), channel_colors([(o.name, o.kind) for o in outputs.values()]).values())])
+    region_dirs, hotspots, region_errors = _write_regions(regions, out, recording, outputs, rois, references,
+                                                          pulse_times, config, say)
+    warnings.extend(region_errors.values())
     say("Writing the report ...")
     report = write_report(out / "report.html", recording, outputs, warnings, pulse_times, beats=beats)
     return VideoResult(out_dir=out, report=report, channels=outputs,
-                       roi_files={name: rois[name][1] for name in rois}, warnings=warnings)
+                       roi_files={name: rois[name][1] for name in rois}, warnings=warnings, regions=region_dirs,
+                       hotspots=hotspots, region_errors=region_errors)
+
+
+LAYERS = ("off", "concentric", "parallel")
+DIRECTIONS = ("long_axis", "manual")
+HOTSPOTS_MISSING = ("The hotspots analysis is not available in this version of TransientKit "
+                    "(transientkit.regions.hotspots is missing). Run again with hotspots off.")
+
+
+@dataclass(frozen=True)
+class RegionOptions:
+    """The region analyses asked for (``region_options`` checks them)."""
+
+    layers: str = "off"
+    n_layers: int = 5
+    edge_exclusion_um: float = 10.0
+    direction: str = "long_axis"
+    angle_deg: float | None = None
+    hotspots: bool = False
+    hotspot_reference: object = None
+    hotspot_choice: object = None
+
+    @property
+    def any(self) -> bool:
+        return self.layers != "off" or self.hotspots
+
+
+def region_options(layers: str | None = "off", *, n_layers: int = 5, edge_exclusion_um: float = 10.0,
+                   direction: str = "long_axis", angle_deg: float | None = None, hotspots: bool = False,
+                   hotspot_reference=None, hotspot_choice: Mapping | None = None) -> RegionOptions:
+    """The region options of ``analyze_video``, checked before anything is read or written."""
+
+    layers = "off" if layers is None or layers is False else str(layers).lower()
+    if layers not in LAYERS:
+        raise ValueError(f"layers must be one of {LAYERS}, not {layers!r}")
+    if isinstance(n_layers, bool) or not isinstance(n_layers, (int, np.integer, float)) or int(n_layers) != n_layers \
+            or not 2 <= int(n_layers) <= 10:
+        raise ValueError(f"n_layers must be a whole number from 2 to 10, not {n_layers!r}")
+    edge = float(edge_exclusion_um)
+    if not math.isfinite(edge) or edge < 0:
+        raise ValueError(f"edge_exclusion_um must be 0 or more, not {edge_exclusion_um!r}")
+    direction = str(direction).lower()
+    if direction not in DIRECTIONS:
+        raise ValueError(f"direction must be one of {DIRECTIONS}, not {direction!r}")
+    angle = None if angle_deg is None else float(angle_deg)
+    if layers == "parallel" and direction == "manual" and (angle is None or not math.isfinite(angle)):
+        raise ValueError("direction='manual' needs angle_deg (0 = vertical bands, left to right)")
+    if hotspots:
+        hotspots_module()
+    return RegionOptions(layers, int(n_layers), edge, direction, angle, bool(hotspots), hotspot_reference,
+                         None if hotspot_choice is None else dict(hotspot_choice))
+
+
+def hotspots_module():
+    """``transientkit.regions.hotspots``, imported when first needed; a clear error when it is missing."""
+
+    import importlib
+
+    try:
+        return importlib.import_module(".regions.hotspots", __package__)
+    except ModuleNotFoundError as error:
+        if error.name and error.name.endswith("regions.hotspots"):
+            raise RuntimeError(HOTSPOTS_MISSING) from None
+        raise
+
+
+def _write_regions(regions: "RegionOptions | None", out: Path, recording: Recording,
+                   outputs: Mapping[str, ChannelOutput], rois: Mapping, references: list[str], pulse_times,
+                   config, say) -> tuple[dict[str, Path], object, dict[str, str]]:
+    """The ``layers/`` and ``hotspots/`` folders asked for, written before the report (which shows them as tabs).
+
+    The picture under the regions is the image of ``roi.png``: the reference channel of the first measured
+    channel's frame size when there is one (else the default of each analysis). A region analysis that raises
+    never fails the recording: its folder keeps only ``regions.json`` with the ``reason`` (``region_failed``), and
+    the reason is returned (analysis -> text) for the recording's notes."""
+
+    if regions is None or not regions.any:
+        return {}, None, {}
+    first = next(iter(outputs))
+    shape = recording.channels[first].frame_shape
+    reference = next((r for r in references if recording.channels[r].frame_shape == shape), None)
+    image = recording.channels[reference].reference_image(100).astype(float) if reference else None
+    region_rois = {name: rois[name][0] for name in outputs}
+    written: dict[str, Path] = {}
+    errors: dict[str, str] = {}
+    hotspots = None
+    if regions.layers != "off":
+        from .regions.layers import analyze_layers
+
+        kind = "rings" if regions.layers == "concentric" else "parallel bands"
+        say(f"Layers: {regions.n_layers} {kind} ...")
+        try:
+            result = analyze_layers(out, recording, outputs, region_rois, pulses_ms=pulse_times, config=config,
+                                    geometry=regions.layers, n_layers=regions.n_layers,
+                                    edge_exclusion_um=regions.edge_exclusion_um, direction=regions.direction,
+                                    angle_deg=regions.angle_deg, image=image, progress=say)
+            written["layers"] = Path(result.directory)
+        except Exception as error:  # the recording's own results stand
+            errors["layers"] = region_failed(out / "layers", "layers", error)
+            say(errors["layers"])
+    if regions.hotspots:
+        say("Hotspots: the two most active areas ...")
+        try:
+            # batch and study modes (a reference choice): the series of a preparation are aligned on the organoid's
+            # outline (D-055), the ROI mask, or the silhouette of the mean image without an object mask
+            hotspots = hotspots_module().analyze_hotspots(
+                out, recording, outputs, region_rois, pulses_ms=pulse_times, config=config,
+                reference=regions.hotspot_reference, image=image if regions.hotspot_choice is None else None,
+                **({} if regions.hotspot_choice is None else {"choice": regions.hotspot_choice, "align": "outline"}))
+            written["hotspots"] = out / "hotspots"
+        except Exception as error:  # the recording's own results stand
+            errors["hotspots"] = region_failed(out / "hotspots", "hotspots", error, choice=regions.hotspot_choice)
+            say(errors["hotspots"])
+    return written, hotspots, errors
+
+
+def region_failed(folder: Path, analysis: str, error: BaseException, *, choice: Mapping | None = None) -> str:
+    """A region analysis that raised: ``folder`` (``layers/`` or ``hotspots/``) is emptied of the files the analysis
+    had written and keeps only ``regions.json`` with ``status: failed`` and the ``reason`` (no tab in the report).
+    Returns the reason, for the recording's notes."""
+
+    reason = (f"The {analysis} analysis failed ({type(error).__name__}: {error}); "
+              "the results of the whole ROI are not affected.")
+    folder = Path(folder)
+    if folder.is_dir():
+        for path in folder.iterdir():
+            if path.is_file():
+                path.unlink()
+    folder.mkdir(parents=True, exist_ok=True)
+    info: dict[str, object] = {"analysis": analysis, "status": "failed", "reason": reason, "regions": []}
+    if choice is not None:
+        info["reference_choice"] = dict(choice)
+    (folder / "regions.json").write_text(json.dumps(info, indent=1, default=str), encoding="utf-8")
+    return reason
 
 
 FILES = {
@@ -581,4 +747,5 @@ def attention_items(result: VideoResult) -> list[str]:
         items.append(f"{', '.join(full_frame)}: no transmission / reference image of the same size, so the ROI is "
                      "the full frame. Check that this is what you want; with a reference channel the ROI follows "
                      "the preparation.")
+    items.extend(getattr(result, "region_errors", {}).values())
     return items

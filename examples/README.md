@@ -33,8 +33,13 @@ Double-click **`Run.bat`** (in the main folder) and choose:
 | one video, BrainVision folder | the folder `examples\data\videos\brainvision_folder` | `CHV` = voltage, `CHC` = calcium; pulses from the recording; ROI: *Full frame* |
 | a batch | the folder `examples\data\videos` | the same channel answers; both recordings are analysed |
 | a study | the folder `examples\data\study` | nothing to answer; it takes about a minute |
+| regions in a batch | the folder `examples\data\videos` | as for a batch, then open **Extra analyses by region**: *Parallel bands*, 3 layers; each page gets a **Layers** tab and the index links to it |
 
 The synthetic videos have no bright-field image, so the ROI is the full frame (the window says so). Accept it.
+They also have no pixel size and no bright spot, so rings (which leave out the outer 10 µm) and hotspots have
+nothing to work on here; parallel bands do. On your own `.lif` files, hotspots are found on the reference series of
+each file (its first series with the widest view, or the one you choose in the window) and moved onto its other
+series by aligning the organoid outlines.
 
 ## 3. What you get
 

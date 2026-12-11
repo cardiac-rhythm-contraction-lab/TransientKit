@@ -59,6 +59,108 @@ channel side by side, the average beat with its 50/75/90 levels, the primary dur
 beat table. Numbers come from the tables; the average beat and the drawing of long traces are display aids and say
 so. The page is one self-contained file that works offline.
 
+**Region tabs** (`Layers`, `Hotspots`): present only when the results folder holds `layers/` or `hotspots/`
+(the region analyses; without them the page is unchanged). Each tab shows the regions as a map drawn from
+`labels.npy` beside the saved picture (`layers.png` / `hotspots.png`); the region traces, one strip per region and
+channel on one time axis, with the beat-by-beat chart of the selected region below; a region selector (`Whole`,
+`L1`…`LN` or `Whole`, `H1`, `H2`) above the beat table, which is the table of the Recording tab (channels side by
+side, same columns, colours and frozen cycle and time) for that region, with F0 and dF/F0 added to the amplitude
+group; and a summary table, one row per region and channel (area, dF/F0 median, APD/CTD 50/75/90 medians with the
+number of beats). A click on a region in the map, its trace strip or its summary row selects it; a click on a beat
+marks it in the trace, the chart and the table of that tab. Every number comes from the folder's `beats.csv` and
+`summary.csv`.
+
+### Layers (optional)
+
+With the layers option the ROI is cut into N layers (2 to 10, default 5) and every layer is measured on the beats
+of the whole ROI. Ask for it in the settings window (*Extra analyses by region*) or with `analyze_video(...,
+layers="concentric" | "parallel", n_layers=..., direction=..., angle_deg=...)`; see [launcher.md](launcher.md).
+The main files above are not changed; the layers go to their own folder:
+
+```
+<recording>_results_<date-time>/
+  layers/
+    layers.png       the ROI with the layers coloured (viridis, L1 dark) on the reference image, labels on the map
+    traces.png       the measured trace of every layer stacked on one time axis, same colours (whole ROI in black,
+                     each trace scaled by its p1-p99 range, a display aid), with its beats
+    labels.npy       int16 image, the frame shape of the ROI: 0 = no layer, k = layer Lk
+    trace.csv        frame, time_ms, then <channel>__<region> (the measured trace), e.g. C35__whole, C35__L1
+    beats.csv        region, then the columns of the main beats.csv, then F0, amplitude_counts and dF_F0_pct;
+                     region = whole (the
+                     rows of the main beats.csv) then L1 ... LN
+    summary.csv      region, area_um2, n_px, then the columns of the main summary.csv, then dF_F0_pct_median and
+                     dF_F0_pct_n; one row per region and channel, whole first
+    regions.json     analysis ("layers"), geometry ("concentric" | "parallel"), n_layers, edge_exclusion_um,
+                     direction ("long_axis" | "manual" | null), angle_deg (the angle used), the regions (label,
+                     n_px, area_um2, depth_from, depth_to), pixel size, binning, the beat and F0 rules, notes, version
+```
+
+**Geometry.** *Concentric*: depth from the ROI edge (Euclidean distance transform; the image border is not an
+edge), the outer `edge_exclusion_um` (default 10 µm) removed because the edge moves with contraction, the rest cut
+into N bins of equal relative depth: L1 outermost, LN the centre. *Parallel*: N bands of equal width across the ROI,
+perpendicular to the long axis of the ROI (principal axis of its pixel coordinates) or to a manual angle, the same
+for every recording: 0° = vertical bands ordered left to right, 90° = horizontal bands ordered top to bottom; L1 is
+the band at the negative end of the direction. The long-axis angle used is in (−90°, 90°]. Every pixel of the ROI
+is in exactly one band; with concentric layers, every pixel deeper than the edge exclusion is in exactly one layer.
+With 2×2 binning the layers are cut on the binned ROI (a block belongs to the ROI when at least 2 of its 4 pixels
+do) with the binned pixel size, and `labels.npy` gives each 2×2 block its layer; `n_px` counts pixels of the
+measured (binned) image and `area_um2` is `n_px` times the measured pixel area. `depth_from`/`depth_to` are the
+layer's bounds as fractions of the relative depth (concentric) or of the extent along the direction (parallel).
+
+**Traces and beats.** A layer trace is the mean of its pixels on the same frames and binning as the ROI trace,
+minus the same background trace when the background is subtracted. It is measured with the settings of the ROI
+trace (pulses, window, configuration) on the events of the whole ROI of the same channel: the layer's own event
+detection is switched off (`event_detection.prominence_factor` = 10¹²), so each whole-ROI event is refined onto
+the layer's highest peak within min(100 ms, 0.36 × the median interval); with stimulus pulses the paced detector
+may find the events itself. Each layer beat then takes the `beat` number and `cycle` of the whole-ROI beat it pairs
+with (the cycle rule above), so a row of a layer and the row of the whole ROI with the same `channel` and `beat`
+are the same beat. `F0` is the mean of the measured trace over the 3 frames centred on the beat's trough;
+`amplitude_counts` is the beat's amplitude in camera counts measured on the layer's own trace (peak minus the
+trough before it, at the beat's event frame, with the window and trough options of the configuration);
+`dF_F0_pct` = `amplitude_counts` / `F0` × 100, blank when `F0` ≤ 0. In `summary.csv` the medians of
+APD/CTD, rise time and tau follow the rule of the main summary (every measured beat); `dF_F0_pct_median` is over
+the beats whose `raw_amplitude` is measured. Inner layers can be weak: check `traces.png` and the SNR of each layer
+before reading their durations.
+
+### Hotspots (optional)
+
+With the hotspots option the two areas of highest activity of the ROI, H1 and H2, are found and measured on the
+beats of the whole ROI, with the same traces, beat rule, `F0`, `amplitude_counts` and `dF_F0_pct` as the layers:
+
+```
+<recording>_results_<date-time>/
+  hotspots/
+    hotspots.png     the activity map (dF/F0 of the mean beat per pixel) inside the ROI, H1 and H2 outlined
+    traces.png       the measured trace of the whole ROI, H1 and H2 stacked on one time axis, with their beats
+    labels.npy       int16 image, the frame shape of the ROI: 0 = no hotspot, 1 = H1, 2 = H2
+    trace.csv        frame, time_ms, then <channel>__<region>: whole, H1, H2
+    beats.csv        as for the layers, regions whole, H1, H2
+    summary.csv      as for the layers, regions whole, H1, H2
+    regions.json     analysis ("hotspots"), map ("dF_F0"), map_channel, threshold, parameters, the regions (label,
+                     n_px, area_um2, mean_map_value), ranking ("activity" or "area (activity within 5 %)", with both mean values), reason (why fewer than two hotspots,
+                     else null), reference
+                     ({series, shift_px: [dy, dx], score} or null), pixel size, binning, rules, notes, version
+```
+
+**Method** (the organoid analysis). On the measured image (binned with 2×2 binning) of the voltage channel: the
+activity map is the dF/F0 (%) of the mean beat per pixel over the beats of the whole ROI (peak = 3 frames centred on
+the event; baseline = the frames from −290 ms to −110 ms before it; both Gaussian-smoothed with σ = 10 µm, the
+baseline floored at 0.2 counts); the threshold is Otsu's of the map values inside the ROI; the pixels above it are
+opened with a disk of 15 µm radius and their holes filled; connected components of at least 0.01 mm² are ranked by
+their mean map value and the top two are H1 and H2 (H1 the more active; if the two mean values differ by less
+than 5 %, relative, H1 is the larger one by area instead, and `regions.json` records which rule named them under
+`ranking`); each outline is smoothed (Gaussian σ = 20 µm of the area,
+re-thresholded at 0.5, clipped to the ROI, largest piece kept). A pixel in both smoothed areas belongs to H1. A
+hotspot that does not exist is absent from every table and `reason` says why. A region analysis that raises never fails the recording: its folder keeps only `regions.json` with
+`status: "failed"` and the error under `reason`, there is no tab for it, and the reason is in the recording's notes
+(batch: `attention`; study: `audit.json`).
+
+**Reference series.** Hotspots can instead be taken from a reference series of the same preparation (a previous
+`hotspots/` folder and the mean image of that recording): the reference areas are moved by the translation that
+best aligns the reference mean image with this recording's (phase cross-correlation, whole pixels; with 2×2
+binning, half of it on the binned image, nearest pixel). `reference.score` is the correlation of the two images over
+their overlap after the shift.
+
 ## A batch
 
 ```
@@ -73,6 +175,47 @@ rois/                the ROIs, beside the batch folder (also used by single-vide
 Status: `done` (nothing to check), `attention` (shown as *check*: the analysis finished but something needs a look —
 the reason is in `attention`; beats left out only by the unpaced amplitude rule do not count and are noted in `info`), `failed` (the error is in `error`; the batch went on), `skipped` (not a video, or its
 ROI window was cancelled).
+
+### Regions in a batch (optional)
+
+With a region option on (`analyze_batch(..., layers=..., hotspots=True)` or the settings window), every recording's
+results folder has its `layers/` and/or `hotspots/` folder, as for one video. The index gets a **Regions** column:
+links to the Layers and Hotspots tabs of each page (`report.html#lay`, `report.html#hot`) and, with hotspots, where
+they come from. `batch.csv` gets these columns (only then):
+
+| column | meaning |
+|---|---|
+| `regions` | the region folders of the recording (`<recording>/layers; <recording>/hotspots`) |
+| `preparation` | the `.lif` file of the series; any other recording is its own preparation |
+| `hotspot_reference` | the reference series of the preparation |
+| `reference_source` | how it was chosen: `default` (the first video series of the `.lif` file in the batch with the widest view, i.e. the largest pixel size, and the most common frame shape), `file` (`references.csv` in the batch folder) or `window` (the settings window, or `analyze_batch(references=...)`) |
+| `hotspot_role` | `reference` (H1/H2 found on this recording) or `moved` (the reference's H1/H2 moved onto it) |
+| `hotspots_found` | `H1, H2`, `H1` or empty |
+| `hotspot_shift_px` | the shift from the reference, `dy dx` in full-resolution pixels (moved series) |
+| `hotspot_reason` | why fewer than two hotspots (as `reason` in `regions.json`) |
+
+The reference series of each preparation is analysed first. A reference that gives no hotspots — none found, or
+it could not be analysed — gives none to the other series of its preparation: their `hotspots/regions.json` has no
+region and says why under `reason`; nothing is searched on them. Each `hotspots/regions.json` of a batch also has
+`reference_choice`: `{preparation, reference_series, source, role}` (the columns above), and its `reference.shift_px`
+is `null` when there was nothing to move. In batch and study modes the shift is the translation that best overlaps
+the organoid outlines (cross-correlation of the two outlines, whole pixels): the outline is the ROI mask, or, when
+the ROI is the full frame, the silhouette of the temporal mean image (Gaussian σ = 4 px, above the median, holes
+filled); `reference` then has `alignment: "outline"`, `outline` (which of the two) and `outline_dice` (the overlap of
+the moved reference outline with this series' outline, 1 = identical). A series whose pixel size differs from the
+reference's by more than 1 %, or whose frame shape differs, gets no hotspots: `reason` = "different zoom or frame
+from the reference <series>".
+
+`references.csv` (optional, in the batch folder, only read):
+
+```csv
+file,reference_series
+Org_01.lif,Series029
+Org_02.lif,Series011
+```
+
+`file` is the `.lif` file name (with or without `.lif`); `reference_series` one of its video series. It is read
+only when hotspots are on.
 
 ## A study
 
@@ -122,6 +265,14 @@ results_<date-time>/
   audit.json         what the analysis holds that the folders above do not (see below)
 ```
 
+With a `regions` section in `experiment.yaml` (or `analyze_study(regions=...)`), every series folder read from a
+video also has `layers/` and/or `hotspots/` exactly as for one video, its page has the Layers and Hotspots tabs, and
+the index links to them under the series name. The region tables of a series use the frame clock of its video
+(frame 0 at 0 ms); their whole-ROI rows are measured with the study's settings of that trace (pulses, analysed
+frames, beat exclusions, rhythm override, frequency). Each `hotspots/regions.json` has `reference_choice`
+(`source`: `default` or `samples.csv`), and `audit.json` has `regions` (below). No statistics are computed on the
+regions.
+
 **audit.json** is one JSON file (numbers, text, true/false, null; never NaN), organised by series and channel:
 
 - `study`: `experiment` (experiment.yaml as read), `parameters` and `config_hash` per kind, `versions` (transientkit,
@@ -143,6 +294,9 @@ results_<date-time>/
   rhythm cells, prevalence, condition pairs and tests, alternans cells and traces, coverage, date offsets, design
   issues, report values.
 - `failures`: traces whose measurement failed (`{"columns", "rows"}`).
+- `regions` (only with region analyses): `options` (the region options), `references` (per preparation its
+  reference recording and `source`) and `series` (per recording: its region `folders`, `channels`, the `hotspots`
+  choice, role, areas found, shift and reason, `notes`, and `error` when its regions could not be written).
 
 Nothing is written twice: beat-level metrics, landmarks and events are in `series/*/beats.csv`; contrasts,
 preparation values and group summaries in `statistics/`. The analysis itself runs in five stages (traces,

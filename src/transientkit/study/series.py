@@ -55,6 +55,8 @@ FILES = {
     "summary.csv": "one row per channel: medians, rhythm, signal quality, design and study status",
     "summary.json": "the series: design, files, cycle rule and per channel source, window, pulses, units, status",
 }
+REGION_FILES = {"layers": "the ROI in layers, measured on the beats of the whole ROI (Layers tab)",
+                "hotspots": "the two most active areas H1, H2, measured on the beats of the whole ROI (Hotspots tab)"}
 STATUS_TEXT = {"locked": "in statistics", "qc_not_eligible": "QC failed", "qc_eligible_not_uniform": "not uniform",
                "uniform_not_locked": "not approved", "manual_exclusion": "excluded by reviewer",
                "channel_missing": "no file", "channel_truncated": "truncated file"}
@@ -217,6 +219,13 @@ def write_series(study: Study, out_dir: Path, work: Path, traces: list, extracte
     created = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     folders: dict[str, str] = {}
     all_rows: list[dict] = []
+    region_records = None
+    if study.regions is not None:
+        from .regions import write_regions
+
+        names = {recording: series_folder(recording) for recording in by_recording}
+        region_records = write_regions(study, root, names, traces, extracted, study.regions, config=config,
+                                       progress=say)
     for n, (recording, samples) in enumerate(by_recording.items()):
         if n % 50 == 0:
             say(f"Series {n + 1}-{min(n + 50, len(by_recording))} of {len(by_recording)} ...")
@@ -384,6 +393,9 @@ def write_series(study: Study, out_dir: Path, work: Path, traces: list, extracte
         files = dict(FILES)
         if not roi_panels:
             files.pop("roi.png")
+        for name, text in REGION_FILES.items():
+            if (folder / name).is_dir():
+                files[f"{name}/"] = text
         info = {"series": recording, "study": str(study.folder), "created": created,
                 "engine_version": __version__, **{k: v for k, v in design.items() if k != "series"},
                 "dose_value": first.get("dose") or None, "dose_unit": first.get("dose_unit") or None,
@@ -396,7 +408,10 @@ def write_series(study: Study, out_dir: Path, work: Path, traces: list, extracte
         warnings = [(ch, f"no trace ({reason})") for ch, reason in missing.items()]
         _write_page(folder, recording, first, samples, outputs, views, beats, warnings, roi_uri, roi_text,
                     files, tables, study, specs, channel_info, render, __version__, created)
-    return {"folders": folders, "summary": all_rows}
+    out_info = {"folders": folders, "summary": all_rows}
+    if region_records is not None:
+        out_info["regions"] = region_records
+    return out_info
 
 
 def _video_text(ex) -> str:
@@ -458,8 +473,9 @@ def _write_page(folder, recording, first, samples, outputs, views, beats, warnin
     decisions = _decisions_html(_decisions(study, recording))
     links = [(name, name, note) for name, note in files.items() if name != "report.html"]
     recording_ns = SimpleNamespace(stem=recording, path=sources)
+    regions_dir = folder if any((folder / name).is_dir() for name in REGION_FILES) else None
     html = render(recording_ns, {o.name: o for o in outputs}, views, beats, warnings, record, roi_uri, roi_text,
-                  links, f"TransientKit {version}", created, done=done, decisions=decisions)
+                  links, f"TransientKit {version}", created, done=done, decisions=decisions, regions_dir=regions_dir)
     (folder / "report.html").write_text(html, encoding="utf-8")
 
 

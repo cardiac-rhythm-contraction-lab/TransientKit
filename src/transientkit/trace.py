@@ -248,6 +248,8 @@ def measure_window(
                    "event_minus_pulse_count": len(detected) - pulse_count}
     assertions = evaluate_signal_qc("trace", quality, qc_profile)
     per_trace_metrics = result.beat_metrics
+    if "metric_name" not in per_trace_metrics.columns:  # no beat measured: an empty table without columns
+        per_trace_metrics = pd.DataFrame(columns=["metric_name", "measurement_status", "metric_value"])
     primary_duration = f"{prefix}75"
     duration_rows = per_trace_metrics[per_trace_metrics["metric_name"] == primary_duration]
     tau_rows = per_trace_metrics[per_trace_metrics["metric_name"] == "tau_r2"]

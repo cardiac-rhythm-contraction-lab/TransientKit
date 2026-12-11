@@ -1,0 +1,26 @@
+{
+  "analysis": "hotspots",
+  "map": "dF_F0",
+  "threshold": null,
+  "parameters": {
+    "note": "synthetic fixture: two disks, not the hotspot method"
+  },
+  "reference": null,
+  "regions": [
+    {
+      "label": "H1",
+      "n_px": 37,
+      "area_um2": 37.0,
+      "mean_map_value": 1.9
+    },
+    {
+      "label": "H2",
+      "n_px": 21,
+      "area_um2": 21.0,
+      "mean_map_value": 1.5
+    }
+  ],
+  "um_per_px": 1.0,
+  "binning": 1,
+  "version": "TransientKit 0.1.0 (fixture)"
+}

@@ -1,7 +1,9 @@
-"""The double-click flow with its dialogs mocked, including batch mode.
+"""The double-click flow with its settings window mocked, including batch mode.
 
-``launcher.run(ui)`` is the whole flow of ``Run.py``; ``FakeUI`` answers its
-questions, so every step (and every cancel) is checked without a display.
+``launcher.run(ui)`` is the whole flow of ``Run.py``; ``FakeUI`` fills in the
+settings window as a user who accepts what it proposes would (the window's own
+model, ``launcher.read_input`` / ``default_values`` / ``form_answers``), so every
+step (and every cancel) is checked without a display.
 """
 
 import os
@@ -45,36 +47,28 @@ def tree(folder: Path) -> dict:
 
 
 class FakeUI:
-    """Answers ``launcher.run``'s questions; ``cancel`` names the step that is cancelled."""
+    """Answers ``launcher.run``'s settings window; ``cancel`` names the step that is cancelled (``settings``: the
+    window's Cancel). ``options`` overrides fields of the window (``launcher.default_values`` keys)."""
 
     def __init__(self, path, *, cancel=None, results=None, chooser=None, options=None, series=None):
         self.path, self.cancel, self.results, self.chooser = path, cancel, results, chooser
         self.overrides, self.series = dict(options or {}), series
         self.messages, self.opened, self.log = [], [], []
-        self.info_seen = self.proposed = self.batch_count = None
+        self.info_seen = self.proposed = self.batch_count = self.state = None
 
-    def ask_path(self, settings):
-        return None if self.cancel == "path" else self.path
-
-    def choose_series(self, rows):
-        return None if self.cancel == "series" else self.series
-
-    def options(self, info, settings, batch_count=None):
-        self.info_seen, self.batch_count = info, batch_count
-        if self.cancel == "options":
+    def settings(self, settings):
+        if self.cancel == "settings":
             return None
-        answer = dict(roles=L.default_roles(info.channels, settings, info.transmission_like), dt_ms=None,
-                      pulses="auto", pulse_csv=None, window_ms=None, roi="auto", binning=1)
-        if batch_count:
-            answer["review_roi"] = False
-        answer.update(self.overrides)
-        return answer
-
-    def ask_results_folder(self, proposed, why):
-        self.proposed = (proposed, why)
-        if self.cancel == "results":
-            return None
-        return self.results or proposed
+        state = self.state = L.read_input(self.path, self.series)
+        self.info_seen, self.batch_count = state.info, state.batch_count
+        self.proposed = (state.proposed, state.why)
+        values = L.default_values(state, settings)
+        if self.results is not None:
+            values["results"] = str(self.results)
+        values.update(self.overrides)
+        if state.mode == "error":  # the window keeps Run disabled; the flow refuses such a path too
+            return {"path": Path(self.path), "results": Path(self.path).parent}
+        return L.form_answers(state, values)
 
     def roi_chooser(self):
         return self.chooser
@@ -146,13 +140,10 @@ def test_single_video_flow_transmission_reference_and_roi_reuse(tmp_path, settin
     assert {label: p for label, p, _ in seen}["CHV"].hash == proposal.hash
 
 
-@pytest.mark.parametrize("step", ["path", "series", "options", "results", "roi"])
-def test_cancel_at_each_step_writes_nothing(tmp_path, settings_file, monkeypatch, step):
+@pytest.mark.parametrize("step", ["settings", "roi"])
+def test_cancel_at_each_step_writes_nothing(tmp_path, settings_file, step):
     folder, _, _ = bv_folder(tmp_path / "data" / "acq")
     add_transmission(folder)
-    if step == "series":  # the series list of a .lif file: pretend the folder is one
-        monkeypatch.setattr(L, "classify", lambda path: "lif")
-        monkeypatch.setattr(L, "lif_series_rows", lambda path: [{"name": "S1", "description": "", "usable": True}])
     before = tree(tmp_path / "data")
     cancel = None if step == "roi" else step
     chooser = (lambda image, proposal, label, um_per_px, sources=None: None) if step == "roi" else None
@@ -160,7 +151,7 @@ def test_cancel_at_each_step_writes_nothing(tmp_path, settings_file, monkeypatch
     assert L.run(ui) == 0
     assert tree(tmp_path / "data") == before
     assert not [m for m in ui.messages if m[0] != "info"]
-    if step in ("path", "series", "options", "results"):
+    if step == "settings":
         assert not settings_file.exists()
 
 
@@ -193,14 +184,21 @@ def test_read_only_input_location_is_never_written(tmp_path, settings_file, monk
                 os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
 
 
-def test_results_folder_question_repeats_after_a_refused_folder(tmp_path, settings_file, monkeypatch):
+def test_refused_results_folder_is_shown_in_the_window_and_never_run(tmp_path, settings_file, monkeypatch):
     folder, _, _ = bv_folder(tmp_path / "data" / "acq")
-    answers = iter([tmp_path / "bad", tmp_path / "good"])
-    monkeypatch.setattr(L, "check_results_folder", lambda chosen, path: "refused" if chosen.name == "bad" else "")
-    ui = FakeUI(folder, options={"roi": "full_frame"})
-    ui.ask_results_folder = lambda proposed, why: next(answers)
+    monkeypatch.setattr(L, "check_results_folder", lambda chosen, path: "refused" if Path(chosen).name == "bad" else "")
+    state = L.read_input(folder)
+    values = {**L.default_values(state, {}), "roi": "full_frame", "results": str(tmp_path / "bad")}
+    assert L.check_form(state, values) == {"results": "refused"}  # under "Save in"; Run stays disabled
+    with pytest.raises(ValueError, match="refused"):
+        L.form_answers(state, values)
+    # a refused folder that reaches the flow anyway is refused there, before anything is written
+    answers = L.form_answers(state, {**values, "results": str(tmp_path / "good")})
+    ui = FakeUI(folder)
+    ui.settings = lambda settings: {**answers, "results": tmp_path / "bad"}
+    assert L.run(ui) == 1 and ui.messages == [("error", "refused")] and not (tmp_path / "bad").exists()
+    ui = FakeUI(folder, results=tmp_path / "good", options={"roi": "full_frame"})
     assert L.run(ui) == 0
-    assert ("error", "refused") in ui.messages
     assert list((tmp_path / "good").glob("acq_results_*"))
 
 
@@ -331,6 +329,11 @@ def test_study_flow(tmp_path, settings_file, monkeypatch):
 
 def test_folder_without_recordings_and_unsupported_file(tmp_path, settings_file):
     (tmp_path / "empty").mkdir()
+    # the window shows the message under the input and keeps Run disabled
+    for path, message in ((tmp_path / "empty", L.FOLDER_MESSAGE), (tmp_path / "missing.raw", L.UNSUPPORTED_MESSAGE)):
+        state = L.read_input(path)
+        assert state.mode == "error" and state.error == message
+        assert L.check_form(state, L.default_values(state, {})) == {"input": message}
     ui = FakeUI(tmp_path / "empty")
     assert L.run(ui) == 1 and ui.messages == [("error", L.FOLDER_MESSAGE)]
     (tmp_path / "x.txt").write_text("x")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "transientkit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Per-trace measurement engine for optical mapping of voltage and calcium fluorescence"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -38,7 +38,7 @@ notebook = ["jupyterlab>=4"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-transientkit = ["defaults/*.json"]
+transientkit = ["defaults/*.json", "style/*.json", "style/*.css", "style/SOURCE.txt", "style/LICENSE.txt", "style/styles/*.css", "style/fonts/*.ttf", "style/fonts/*.txt", "style/fonts/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

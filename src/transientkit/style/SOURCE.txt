@@ -1,0 +1,22 @@
+Vendored copy of the Estilo Cardiaco style package (the lab's own; not published).
+Written by dev/sync_style.py; do not edit these files by hand: change the source and run the script again.
+source: D:\DATA\01_Proyectos\estilo_cardiaco
+commit: 494512399ceaa0733b8caf3ea551941ae828426b
+files (sha256):
+  df225def540b823c3f54333c40cef99ab927b12084b4ad49f61b44b076170bfc  LICENSE.txt
+  3699f2b6f097c6ee4a047e5a6c0870bda989ac50a912c76229fb96cfadd87cde  tokens.json
+  a0f81545dfb6bb2466de3f67705b7698b8b70aca86012e1001a62169460eac05  bundle.css
+  1fe8f60181dc08806a056c91a9285658530701011aff4b42dedfa9adad9a40cc  styles/estilo_cardiaco.css
+  7add32be62d6eba21037cc13fe1a77dfe7079b96ecb1c8c6189b789d6ef0d788  tokens.py
+  299b69aad5775005c792d56b01b8265dec052e1ac25c61258f4f951e9dc43faf  css.py
+  62c758e4fd9be7f5cd9f50ab009268faba0a0b596a8d44e0203dd3f3a06301cd  fontfiles.py
+  672876e2f88d837db0a0e0a647666f029c567456d071e8885906169471e84bf0  mpl.py
+  e35e0f6f43685b6389e2a7b528e0f4a9b1e566f77b4a4fea9990c980cc63fc01  tk.py
+  b07a5cea9687c42b36133f59e9c93f8c296053260330c53b4c5cb7c33dfa82ff  fonts/FONTS.md
+  5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57  fonts/OFL-Inter.txt
+  58172e0c0fac2cda8a37b348164bb55e44b0e69051e557e92b1d3f6910141f7b  fonts/OFL-Manrope.txt
+  44f99cf51a7116aec18cd294df26473011bc54a45e6c39fed791e2d811664ac0  fonts/Inter-Regular.ttf
+  457db6a5ad22bf788f6c3bf817b9ad3d76448706d7c98f88ccbd956536ad594c  fonts/Inter-Medium.ttf
+  782ed8537e0b98ad6511e57dd1883d978581f8f8bd31831b50870f2a9c26ddc8  fonts/Inter-SemiBold.ttf
+  c28682a17523440ec34174567e62e6a42c4af8ae16d8249225e93c5e85858822  fonts/Manrope-SemiBold.ttf
+  608a04036e2d763986b8249c9b078e9f3d1bf62d4cd96c2454c9fdc4925bfcf4  fonts/Manrope-Bold.ttf

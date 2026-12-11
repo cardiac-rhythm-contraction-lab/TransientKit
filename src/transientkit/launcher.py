@@ -1,11 +1,11 @@
-"""The launcher's logic, without any window (``Run.py`` adds the dialogs).
+"""The launcher's logic, without any window (``settings_window`` draws it, ``Run.py`` starts it).
 
 It decides what a chosen path is (one recording, a batch folder or a study
-folder), what to ask the user, where the results may go, remembers the user's
-answers in a small settings file, and runs the analysis. ``run(ui)`` is the
-whole double-click flow; ``ui`` provides the dialogs (``Run.py``'s Tk
-windows, or a stand-in in the tests), so every step can be tested without a
-display.
+folder), what the settings window shows and refuses, where the results may
+go, remembers the user's answers in a small settings file, and runs the
+analysis. ``run(ui)`` is the whole double-click flow; ``ui`` provides the
+settings window and the messages (``Run.py``'s Tk window, or a stand-in in the
+tests), so every step can be tested without a display.
 """
 
 from __future__ import annotations
@@ -27,10 +27,10 @@ FIRST_SCREEN = (
     "Choose what to analyse:\n\n"
     "\u2022  one video file (.raw or .tif with its .json, .lif, multipage .tif, .npy);\n"
     "\u2022  one acquisition folder (BV Workbench / MiCAM);\n"
-    "\u2022  a batch folder: a folder with several recordings. Each one is analysed with the same settings\n"
-    "    and gets its own page, plus an index page of all of them;\n"
-    "\u2022  a study folder: a folder with samples.csv and experiment.yaml (groups, conditions, statistics;\n"
-    "    see the README)."
+    "\u2022  a batch folder: a folder with several recordings. Each one is analysed with the same settings "
+    "and gets its own page, plus an index page of all of them;\n"
+    "\u2022  a study folder: a folder with samples.csv and experiment.yaml (groups, conditions, statistics; "
+    "see the README)."
 )
 FOLDER_MESSAGE = (
     "This folder holds no recording and is not a study. A batch folder holds recordings (BV Workbench "
@@ -251,6 +251,7 @@ class Inspection:
     pulse_source: str = ""
     warnings: list[str] = field(default_factory=list)
     transmission_like: dict[str, bool] = field(default_factory=dict)
+    stem: str = ""
 
 
 def lif_series_rows(path: Path) -> list[dict]:
@@ -287,7 +288,7 @@ def inspect(path: Path | str, series: str | None = None, dt_ms: float | None = N
             except Exception:  # a quick look only; never stops the launcher
                 looks[name] = False
         return Inspection(
-            kind=kind, channels=list(recording.channels), transmission_like=looks,
+            kind=kind, channels=list(recording.channels), transmission_like=looks, stem=recording.stem,
             frame_shapes={n: c.frame_shape for n, c in recording.channels.items()},
             n_frames=min(c.n_frames for c in recording.channels.values()),
             dt_ms=None if needs_dt else recording.dt_ms, needs_dt=needs_dt, um_per_px=recording.um_per_px,
@@ -455,15 +456,389 @@ def check_results_folder(chosen: Path | str, input_path: Path | str) -> str:
     return ""
 
 
+# --- the settings window's model --------------------------------------------------------------
+#
+# ``settings_window.SettingsWindow`` (Tk) draws one window; everything it decides is here, without a display:
+# what the chosen input is (``read_input``), the first values of every field (``default_values``), what is wrong
+# with the values (``check_form``, one message per field, shown under that field) and the answers the flow runs
+# (``form_answers``).
+
+ROI_CHOICES = {
+    "auto": "Automatic: saved ROI, else outline of the object",
+    "object": "Outline of the object",
+    "electrodes": "Electrodes",
+    "full_frame": "Whole frame",
+}
+NOTHING_CHOSEN = "Choose a file or a folder first."
+STUDY_NOTE = ("A study folder brings its own settings (samples.csv, experiment.yaml): only where to save the "
+              "results is asked here.")
+BATCH_REGIONS_NOTE = ("In a batch every recording gets the same region analyses. Hotspots are found once per "
+                      ".lif file, on its reference series (by default its first series with the widest view; choose "
+                      "another below), and moved onto its other series by their outlines. Any other recording is its "
+                      "own reference.")
+NO_PULSES_INLINE = ("Without pulses, give a window that covers only the beating part: beat detection can fail on "
+                    "noisy voltage traces otherwise.")
+HOTSPOTS_HELP = ("Chosen on the voltage channel: the areas with the largest ΔF/F0 of the mean beat. "
+                 "Needs a voltage channel.")
+ANGLE_HELP = "0° = vertical bands, left to right"
+REGION_DEFAULTS = {"layers": "off", "n_layers": 5, "direction": "long_axis", "angle_deg": 0.0, "hotspots": False}
+
+
+@dataclass
+class InputState:
+    """What the chosen path is, for the window. ``mode``: ``nothing``, ``single``, ``batch``, ``study`` or
+    ``error`` (``error`` holds the message shown under the input)."""
+
+    path: Path | None = None
+    kind: str = "nothing"
+    info: Inspection | None = None
+    series_rows: list[dict] = field(default_factory=list)
+    series: str | None = None
+    items: list = field(default_factory=list)
+    batch_count: int | None = None
+    first_label: str = ""
+    error: str = ""
+    proposed: Path | None = None
+    why: str = ""
+
+    @property
+    def mode(self) -> str:
+        if self.error:
+            return "error"
+        if self.kind in ("video", "bv_folder", "lif"):
+            return "single"
+        if self.kind == "batch_folder":
+            return "batch"
+        if self.kind == "study_folder":
+            return "study"
+        return "nothing"
+
+    def found(self) -> str:
+        """The "Found" line under the input."""
+
+        if self.mode == "nothing":
+            return NOTHING_CHOSEN
+        if self.mode == "error":
+            return self.error
+        if self.mode == "study":
+            return "Study folder (samples.csv)"
+        if self.mode == "batch":
+            n = self.batch_count or 0
+            return (f"Batch folder: {n} recording{'s' if n != 1 else ''}. The channels below are read from the "
+                    f"first one, {self.first_label}.")
+        info = self.info
+        what = {"video": "One video", "bv_folder": "One acquisition folder", "lif": "One series of a .lif file"}
+        text = what.get(self.kind, "One recording")
+        if info is not None:
+            frames = f"{info.n_frames} frames"
+            period = f"{info.dt_ms:g} ms per frame" if info.dt_ms else "no frame period in the file"
+            text += f": {len(info.channels)} channel{'s' if len(info.channels) != 1 else ''}, {frames}, {period}"
+        return text + "."
+
+
+def read_input(path: Path | str | None, series: str | None = None) -> InputState:
+    """Open the chosen path briefly (this can take a few seconds) and say what it is.
+
+    A ``.lif`` file gets its list of series and the first usable one unless ``series`` names one.
+    """
+
+    if path is None or str(path).strip() == "":
+        return InputState()
+    path = Path(path)
+    kind = classify(path)
+    state = InputState(path=path, kind=kind)
+    if kind == "folder":
+        state.error = FOLDER_MESSAGE
+        return state
+    if kind == "unsupported":
+        state.error = UNSUPPORTED_MESSAGE
+        return state
+    try:
+        state.proposed, state.why = propose_results_folder(path)
+        if kind in ("batch_folder", "study_folder") and state.proposed == path:
+            state.why = "inside the chosen folder"
+        if kind == "study_folder":
+            return state
+        if kind == "batch_folder":
+            from .batch import find_recordings
+
+            state.items = find_recordings(path)
+            runnable = [item for item in state.items if item.status == "pending"]
+            if not runnable:
+                state.error = FOLDER_MESSAGE
+                return state
+            state.batch_count, state.first_label = len(runnable), runnable[0].label
+            state.info = inspect(runnable[0].path, runnable[0].series)
+            return state
+        if kind == "lif":
+            state.series_rows = lif_series_rows(path)
+            names = [row["name"] for row in state.series_rows]
+            usable = [row["name"] for row in state.series_rows if row["usable"]]
+            state.series = series if series in names else (usable or names or [None])[0]
+            if state.series is None:
+                state.error = "This .lif file holds no series."
+                return state
+        state.info = inspect(path, state.series)
+    except Exception as error:  # shown under the input; the window stays open
+        state.error = f"This input cannot be read: {type(error).__name__}: {error}"
+    return state
+
+
+def default_values(state: InputState, settings: Mapping) -> dict:
+    """The first value of every field: remembered answers, else the defaults of today's dialogs."""
+
+    info = state.info
+    regions = {**REGION_DEFAULTS, **dict(settings.get("regions") or {})}
+    values = {
+        "roles": default_roles(info.channels, settings, info.transmission_like) if info else {},
+        "dt": "" if info is None or info.dt_ms is None else f"{info.dt_ms:g}",
+        "pulses": "auto" if info is not None and info.has_pulses else "none",
+        "pulse_csv": "",
+        "start": "", "end": "",
+        "roi": settings.get("roi", "auto") if settings.get("roi", "auto") in ROI_CHOICES else "auto",
+        "binning": settings.get("binning", 1) == 2,
+        "review_roi": bool(settings.get("review_roi", False)),
+        "results": "" if state.proposed is None else str(state.proposed),
+        "layers": regions["layers"] if regions["layers"] in ("off", "concentric", "parallel") else "off",
+        "n_layers": str(regions["n_layers"]),
+        "direction": regions["direction"] if regions["direction"] in ("long_axis", "manual") else "long_axis",
+        "angle": f"{float(regions['angle_deg']):g}" if regions.get("angle_deg") is not None else "0",
+        "hotspots": bool(regions["hotspots"]),
+    }
+    return values
+
+
+def regions_allowed(state: InputState) -> bool:
+    """Region analyses are offered for one recording and for a batch (a study takes them from experiment.yaml)."""
+
+    return state.mode in ("single", "batch")
+
+
+def reference_rows(state: InputState) -> list[tuple[str, list[str], str]]:
+    """The reference selectors of a batch: per ``.lif`` file with two video series or more, ``(file name, its video
+    series, the series chosen first)``: the one of ``references.csv`` in the folder when it names one, else the
+    default reference (``batch.default_reference``: the widest view, D-055)."""
+
+    if state.mode != "batch" or not state.items:
+        return []
+    from .batch import default_reference
+
+    series: dict[str, list[str]] = {}
+    defaults: dict[str, list] = {}
+    for item in state.items:
+        if item.series is not None and item.status == "pending":
+            series.setdefault(item.path.name, []).append(str(item.series))
+            defaults.setdefault(item.path.name, []).append(item)
+    try:
+        from .batch import read_references
+
+        given = {k.casefold(): v for k, v in read_references(state.path).items()}
+    except Exception:  # an unreadable references.csv is reported by the batch itself
+        given = {}
+    rows = []
+    for name, names in series.items():
+        if len(names) < 2:
+            continue
+        wanted = given.get(name.casefold()) or given.get(Path(name).stem.casefold())
+        first = next((s for s in names if wanted and s.casefold() == wanted.casefold()),
+                     str(default_reference(defaults[name]).series))
+        rows.append((name, names, first))
+    return rows
+
+
+def hotspots_allowed(values: Mapping) -> bool:
+    return "voltage" in dict(values.get("roles") or {}).values()
+
+
+def check_form(state: InputState, values: Mapping) -> dict[str, str]:
+    """``{field: message}`` of what stops the run (empty: Run is enabled). Fields: ``input``, ``roles``, ``dt``,
+    ``pulses``, ``window``, ``results``, ``n_layers``, ``angle``."""
+
+    if state.mode == "nothing":
+        return {"input": NOTHING_CHOSEN}
+    if state.mode == "error":
+        return {"input": state.error}
+    problems: dict[str, str] = {}
+    if state.mode != "study":
+        info = state.info
+        if not any(role in MEASURED for role in dict(values.get("roles") or {}).values()):
+            problems["roles"] = "Choose at least one channel as voltage or calcium."
+        if info is not None and info.needs_dt:
+            try:
+                if parse_float(values.get("dt"), "Frame period", positive=True) is None:
+                    problems["dt"] = "The file does not give the frame period: type it in ms."
+            except ValueError as error:
+                problems["dt"] = str(error)
+        if values.get("pulses") == "csv" and not values.get("pulse_csv"):
+            problems["pulses"] = "Choose the CSV file of pulse times."
+        try:
+            parse_window(values.get("start"), values.get("end"))
+        except ValueError as error:
+            problems["window"] = str(error)
+        if regions_allowed(state) and values.get("layers", "off") != "off":
+            text = str(values.get("n_layers", "")).strip()
+            if not text.isdigit() or not 2 <= int(text) <= 10:
+                problems["n_layers"] = "Number of layers: a whole number from 2 to 10."
+            if values.get("layers") == "parallel" and values.get("direction") == "manual":
+                try:
+                    if parse_float(values.get("angle"), "Angle") is None:
+                        problems["angle"] = "Type the angle in degrees."
+                except ValueError as error:
+                    problems["angle"] = str(error)
+    results = str(values.get("results") or "").strip()
+    if not results:
+        problems["results"] = "Choose where to save the results."
+    elif state.path is not None:
+        problem = check_results_folder(Path(results), state.path)
+        if problem:
+            problems["results"] = problem
+    return problems
+
+
+def region_arguments(state: InputState, values: Mapping) -> dict:
+    """The region keywords of ``analyze_video`` (empty when no region analysis is asked for)."""
+
+    if not regions_allowed(state):
+        return {}
+    arguments: dict[str, object] = {}
+    layers = values.get("layers", "off")
+    if layers != "off":
+        arguments.update(layers=layers, n_layers=int(str(values["n_layers"]).strip()))
+        if layers == "parallel":
+            direction = values.get("direction", "long_axis")
+            arguments["direction"] = direction
+            if direction == "manual":
+                arguments["angle_deg"] = parse_float(values.get("angle"), "Angle")
+    if values.get("hotspots") and hotspots_allowed(values):
+        arguments["hotspots"] = True
+        chosen = dict(values.get("references") or {})
+        # only the series changed in the window: the others keep their own source (references.csv or the default)
+        changed = {name: chosen[name] for name, names, first in reference_rows(state)
+                   if chosen.get(name) in names and chosen[name] != first}
+        if changed:
+            arguments["references"] = changed
+    return arguments
+
+
+def regions_title(state: InputState, values: Mapping) -> str:
+    """The summary in the title of the regions section."""
+
+    if not regions_allowed(state):
+        return "optional · one recording only"
+    parts = []
+    layers = values.get("layers", "off")
+    n = str(values.get("n_layers", "")).strip()
+    if layers == "concentric":
+        parts.append(f"{n} rings")
+    elif layers == "parallel":
+        parts.append(f"{n} parallel bands")
+    if values.get("hotspots") and hotspots_allowed(values):
+        parts.append("hotspots")
+    return "optional · now: " + (", ".join(parts) if parts else "none")
+
+
+def short_path(path: Path | str, limit: int = 56) -> str:
+    """``path`` for one line: the drive, an ellipsis and the last folders when it is longer than ``limit``."""
+
+    path = Path(path)
+    text = str(path)
+    if len(text) <= limit:
+        return text
+    parts = path.parts
+    for keep in range(len(parts) - 1, 0, -1):
+        tail = str(Path(*parts[-keep:]))
+        candidate = f"{path.anchor}…{os.sep}{tail}" if path.anchor else f"…{os.sep}{tail}"
+        if len(candidate) <= limit or keep == 1:
+            return candidate
+    return text
+
+
+def run_summary(state: InputState, values: Mapping) -> tuple[str, str]:
+    """Two lines beside Run: what is analysed and where it goes; then in words what will happen."""
+
+    if state.mode in ("nothing", "error"):
+        return "", ""
+    results = str(values.get("results") or "").strip() or "…"
+    if state.mode == "study":
+        same = Path(results).resolve() == state.path.resolve()
+        target = short_path(Path(results) / ("results_<date and time>" if same else
+                                             f"{state.path.name}_results_<date and time>"))
+        return f"Study → {target}", "The progress is shown in the console window after you press Run."
+    if state.mode == "batch":
+        n = state.batch_count or 0
+        head = (f"{n} recording{'s' if n != 1 else ''} → "
+                f"{short_path(Path(results) / (state.path.name + '_batch_<date and time>'))}")
+    else:
+        stem = state.info.stem if state.info is not None and state.info.stem else state.path.stem
+        head = f"1 recording → {short_path(Path(results) / (stem + '_results_<date and time>'))}"
+    extra = []
+    arguments = region_arguments(state, values) if not check_form(state, values).keys() & {"n_layers", "angle"} \
+        else {}
+    if arguments.get("layers") == "concentric":
+        extra.append(f"{arguments['n_layers']} rings")
+    elif arguments.get("layers") == "parallel":
+        extra.append(f"{arguments['n_layers']} parallel bands")
+    if arguments.get("hotspots"):
+        extra.append("hotspots")
+    what = "Main analysis" + "".join(f" + {part}" for part in extra) + "."
+    roi = (" The ROI windows" if state.mode == "batch" and values.get("review_roi") else
+           " The ROI window" if state.mode == "single" else "")
+    tail = (roi + " and the progress (in the console) open after you press Run.") if roi else \
+        " The progress is shown in the console after you press Run."
+    return head, what + tail
+
+
+def form_answers(state: InputState, values: Mapping) -> dict:
+    """The answers the flow runs (``run``); ``ValueError`` when ``check_form`` finds a problem."""
+
+    problems = check_form(state, values)
+    if problems:
+        raise ValueError(next(iter(problems.values())))
+    answers: dict[str, object] = {"path": state.path, "kind": state.kind, "series": state.series,
+                                  "results": Path(str(values["results"]).strip()), "state": state}
+    if state.mode == "study":
+        return answers
+    info = state.info
+    answers.update(
+        roles=dict(values["roles"]),
+        dt_ms=parse_float(values.get("dt"), "Frame period", positive=True) if info is not None and info.needs_dt
+        else None,
+        pulses=values.get("pulses", "auto"), pulse_csv=values.get("pulse_csv") or None,
+        window_ms=parse_window(values.get("start"), values.get("end")), roi=values.get("roi", "auto"),
+        binning=2 if values.get("binning") else 1, regions=region_arguments(state, values),
+    )
+    if state.mode == "batch":
+        answers["review_roi"] = bool(values.get("review_roi"))
+    if regions_allowed(state):
+        answers["remember_regions"] = remembered_regions(values)
+    return answers
+
+
+def remembered_regions(values: Mapping) -> dict:
+    """The region fields as remembered in the settings file (also when the regions are off)."""
+
+    out = dict(REGION_DEFAULTS)
+    out["layers"] = values.get("layers", "off")
+    text = str(values.get("n_layers", "")).strip()
+    if text.isdigit() and 2 <= int(text) <= 10:
+        out["n_layers"] = int(text)
+    out["direction"] = values.get("direction", "long_axis")
+    try:
+        angle = parse_float(values.get("angle"), "Angle")
+        out["angle_deg"] = 0.0 if angle is None else angle
+    except ValueError:
+        pass
+    out["hotspots"] = bool(values.get("hotspots"))
+    return out
+
+
 # --- the double-click flow ----------------------------------------------------------------
 
 class UI(Protocol):
-    """The dialogs ``run`` needs. Each returns ``None`` when the user cancels."""
+    """What ``run`` needs from the window. ``settings`` returns the answers of the settings window
+    (``form_answers``), or ``None`` when the user cancels."""
 
-    def ask_path(self, settings: dict) -> Path | None: ...
-    def choose_series(self, rows: list[dict]) -> str | None: ...
-    def options(self, info: Inspection, settings: dict, batch_count: int | None = None) -> dict | None: ...
-    def ask_results_folder(self, proposed: Path, why: str) -> Path | None: ...
+    def settings(self, settings: dict) -> dict | None: ...
     def roi_chooser(self) -> Callable | None: ...
     def before_analysis(self) -> None: ...
     def progress(self, message: str) -> None: ...
@@ -471,19 +846,6 @@ class UI(Protocol):
     def warning(self, message: str) -> None: ...
     def error(self, message: str) -> None: ...
     def open_report(self, path: Path) -> None: ...
-
-
-def _results_folder(ui: UI, input_path: Path, settings: dict) -> Path | None:
-    proposed, why = propose_results_folder(input_path)
-    while True:
-        chosen = ui.ask_results_folder(proposed, why)
-        if chosen is None:
-            return None
-        problem = check_results_folder(chosen, input_path)
-        if not problem:
-            return Path(chosen)
-        ui.error(problem)
-        proposed, why = default_results_root(), "choose another folder"
 
 
 NO_PULSES_FINAL_NOTE = ("No stimulus pulses and no analysis window were given, so the beats were found on the traces "
@@ -500,7 +862,7 @@ def finished_message(items: list[str], where: Path, what: str = "The analysis",
 
     tail = "".join(f"\n\nNote: {note}" for note in notes) + f"\n\nResults: {where}"
     if items:
-        listed = "\n".join(f"\u2022 {item}" for item in items)
+        listed = "\n".join(f"• {item}" for item in items)
         return "warning", (f"{what} finished, but some points need your attention (more in the report):\n\n"
                            f"{listed}{tail}")
     return "info", f"Done. The report is open in your browser.{tail}"
@@ -515,60 +877,70 @@ def final_notes(warnings: Sequence[str]) -> list[str]:
 
 
 def run(ui: UI, settings: dict | None = None) -> int:
-    """The whole double-click flow. Returns the exit code (0 also when the user cancels).
+    """The whole double-click flow: the settings window, then the analysis. Returns the exit code (0 also when the
+    user cancels).
 
-    Nothing is written before the last question is answered, except the settings file; cancelling the ROI
-    window of a single video writes nothing either.
+    Nothing is written before Run is pressed, except the settings file; cancelling the ROI window of a single
+    video writes nothing either.
     """
 
     settings = load_settings() if settings is None else settings
-    path = ui.ask_path(settings)
-    if path is None:
+    answers = ui.settings(settings)
+    if answers is None:
         return 0
-    path = Path(path)
+    path = Path(answers["path"])
     kind = classify(path)
-    if kind == "study_folder":
-        return _run_study(ui, path, settings)
-    if kind == "batch_folder":
-        return _run_batch(ui, path, settings)
     if kind == "folder":
         ui.error(FOLDER_MESSAGE)
         return 1
     if kind == "unsupported":
         ui.error(UNSUPPORTED_MESSAGE)
         return 1
-    return _run_single(ui, path, settings)
+    problem = check_results_folder(answers["results"], path)
+    if problem:
+        ui.error(problem)
+        return 1
+    if kind == "study_folder":
+        return _run_study(ui, path, Path(answers["results"]), settings)
+    if kind == "batch_folder":
+        return _run_batch(ui, path, answers, settings)
+    return _run_single(ui, path, answers, settings)
 
 
 def _remember(settings: dict, answers: dict, input_path: Path, results: Path) -> None:
     remember(settings, roles=answers["roles"], folder=input_path.parent, roi=answers["roi"],
              binning=answers["binning"], last_results=str(results))
+    if "review_roi" in answers:
+        settings["review_roi"] = answers["review_roi"]
+    if answers.get("remember_regions") is not None:
+        settings["regions"] = dict(answers["remember_regions"])
     save_settings(settings)
 
 
-def _run_single(ui: UI, path: Path, settings: dict) -> int:
+def _arguments(path: Path, answers: dict, series: str | None = None) -> dict:
+    keys = ("roles", "dt_ms", "pulses", "pulse_csv", "window_ms", "roi", "binning")
+    return build_arguments(path, series=series, **{k: answers[k] for k in keys})
+
+
+def _run_single(ui: UI, path: Path, answers: dict, settings: dict) -> int:
     from .video import RoiCancelled, analyze_video, attention_items
 
-    series = None
-    if classify(path) == "lif":
-        ui.progress("Reading the list of series ...")
-        series = ui.choose_series(lif_series_rows(path))
-        if series is None:
-            return 0
-    info = inspect(path, series)
-    answers = ui.options(info, settings, None)
-    if answers is None:
-        return 0
-    results = _results_folder(ui, path, settings)
-    if results is None:
-        return 0
-    arguments = build_arguments(path, series=series, **{k: v for k, v in answers.items() if k != "review_roi"})
+    results = Path(answers["results"])
+    arguments = _arguments(path, answers, answers.get("series"))
     _remember(settings, answers, path, results)
-    for warning in run_warnings(info, answers["pulses"], answers["window_ms"]):
-        ui.progress("Note: " + warning)
+    info = answers["state"].info if answers.get("state") is not None else None
+    no_pulses = answers["pulses"] == "none" or (answers["pulses"] == "auto" and info is not None and not info.has_pulses)
+    if info is not None:
+        for warning in run_warnings(info, answers["pulses"], answers["window_ms"]):
+            ui.progress("Note: " + warning)
+    elif no_pulses and answers["window_ms"] is None:
+        from .video import NO_PULSES_NO_WINDOW
+
+        ui.progress("Note: " + NO_PULSES_NO_WINDOW)
     ui.before_analysis()
     try:
-        result = analyze_video(**arguments, results_in=results, roi_chooser=ui.roi_chooser(), progress=ui.progress)
+        result = analyze_video(**arguments, **dict(answers.get("regions") or {}), results_in=results,
+                               roi_chooser=ui.roi_chooser(), progress=ui.progress)
     except RoiCancelled:
         ui.progress("ROI window cancelled: nothing was written.")
         return 0
@@ -579,30 +951,29 @@ def _run_single(ui: UI, path: Path, settings: dict) -> int:
     return 0
 
 
-def _run_batch(ui: UI, path: Path, settings: dict) -> int:
+def _run_batch(ui: UI, path: Path, answers: dict, settings: dict) -> int:
     from .batch import analyze_batch, find_recordings
 
-    ui.progress("Looking for recordings ...")
-    items = find_recordings(path)
+    state = answers.get("state")
+    items = state.items if state is not None and state.items else None
+    if items is None:
+        ui.progress("Looking for recordings ...")
+        items = find_recordings(path)
     runnable = [item for item in items if item.status == "pending"]
     if not runnable:
         ui.error(FOLDER_MESSAGE)
         return 1
-    first = runnable[0]
-    info = inspect(first.path, first.series)
-    answers = ui.options(info, settings, len(runnable))
-    if answers is None:
-        return 0
-    results = _results_folder(ui, path, settings)
-    if results is None:
-        return 0
-    arguments = build_arguments(first.path, **{k: v for k, v in answers.items() if k != "review_roi"})
+    results = Path(answers["results"])
+    info = state.info if state is not None and state.info is not None else inspect(runnable[0].path,
+                                                                                   runnable[0].series)
+    arguments = _arguments(runnable[0].path, answers)
     _remember(settings, answers, path / "_", results)
     ui.before_analysis()
     batch = analyze_batch(path, recordings=items, channels=arguments["channels"], results_in=results,
                           roi=arguments["roi"], pulses=arguments["pulses"], window_ms=arguments["window_ms"],
                           dt_ms=arguments["dt_ms"], binning=arguments["binning"],
-                          roi_chooser=ui.roi_chooser() if answers.get("review_roi") else None, progress=ui.progress)
+                          roi_chooser=ui.roi_chooser() if answers.get("review_roi") else None, progress=ui.progress,
+                          **dict(answers.get("regions") or {}))
     ui.progress(f"Done. Results in {batch.out_dir}")
     ui.open_report(batch.index)
     done, check, failed = batch.count("done"), batch.count("attention"), batch.count("failed")
@@ -616,12 +987,9 @@ def _run_batch(ui: UI, path: Path, settings: dict) -> int:
     return 0
 
 
-def _run_study(ui: UI, path: Path, settings: dict) -> int:
+def _run_study(ui: UI, path: Path, results: Path, settings: dict) -> int:
     from .study import StudyError
 
-    results = _results_folder(ui, path, settings)
-    if results is None:
-        return 0
     settings["last_folder"] = str(path.parent)
     settings["last_results"] = str(results)
     save_settings(settings)

@@ -1,6 +1,6 @@
 """Per-trace measurement engine for optical mapping of voltage and calcium fluorescence."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .api import TraceResult, measure_trace  # noqa: E402
 from .config import EngineConfig, default_parameters, load_config, resolve_parameters  # noqa: E402

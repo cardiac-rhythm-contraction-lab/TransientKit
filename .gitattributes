@@ -1,1 +1,3 @@
 *.bat text eol=crlf
+# Vendored style files are byte copies of their source (dev/sync_style.py): no line-ending conversion.
+src/transientkit/style/** -text

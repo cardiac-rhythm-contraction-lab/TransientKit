@@ -90,6 +90,8 @@ DEFAULT_EXPERIMENT: dict[str, object] = {
 }
 
 ROLES = ("main", "sensitivity", "descriptive")
+# Optional samples.csv column read for the region analyses only (study.regions); not part of the samples table.
+REFERENCE_COLUMN = "reference"
 
 
 class StudyError(ValueError):
@@ -103,6 +105,8 @@ class Study:
     experiment: dict
     decisions: D.Decisions
     warnings: list[str] = field(default_factory=list)
+    regions: object = None                       # video.RegionOptions from experiment.yaml 'regions', or None
+    reference_marks: dict = field(default_factory=dict)   # recording -> marked in the 'reference' column
 
     # Convenient views of the design -----------------------------------------------------------
     @property
@@ -188,7 +192,7 @@ def _merge(base: dict, override: Mapping) -> dict:
     return out
 
 
-def read_experiment(path: Path) -> dict:
+def _read_yaml(path: Path) -> dict:
     import yaml
 
     if not path.is_file():
@@ -199,7 +203,21 @@ def read_experiment(path: Path) -> dict:
         raise StudyError(f"experiment.yaml is not valid YAML: {error}") from None
     if not isinstance(raw, Mapping):
         raise StudyError("experiment.yaml must be a mapping of keys to values")
+    return dict(raw)
+
+
+def read_experiment(path: Path) -> dict:
+    """The design of ``experiment.yaml`` (its optional ``regions`` section is read by ``read_region_section``)."""
+
+    raw = _read_yaml(path)
+    raw.pop("regions", None)
     return _merge(DEFAULT_EXPERIMENT, raw)
+
+
+def read_region_section(path: Path) -> object:
+    """The ``regions`` section of ``experiment.yaml`` (``None`` when absent)."""
+
+    return _read_yaml(path).get("regions")
 
 
 def _text(value: object) -> str:
@@ -213,7 +231,7 @@ def read_samples(path: Path) -> pd.DataFrame:
         raise StudyError(f"{path.name} is missing: the study folder needs samples.csv and experiment.yaml")
     samples = pd.read_csv(path, dtype=str, keep_default_na=False)
     samples.columns = [c.strip() for c in samples.columns]
-    unknown = [c for c in samples.columns if c not in SAMPLE_COLUMNS]
+    unknown = [c for c in samples.columns if c not in SAMPLE_COLUMNS and c != REFERENCE_COLUMN]
     if unknown:
         raise StudyError(f"samples.csv: unknown columns {unknown}; known: {list(SAMPLE_COLUMNS)}")
     missing = [c for c, (required, _) in SAMPLE_COLUMNS.items() if required and c not in samples.columns]
@@ -350,7 +368,27 @@ def load_study(folder: Path | str) -> Study:
     samples["dose_unit"] = np.where(samples.dose_unit.eq("") & samples.dose.ne(""), experiment["doses"]["unit"],
                                     samples.dose_unit)
     decisions = D.load_decisions(folder / "decisions", samples)
-    return Study(folder=folder, samples=samples, experiment=experiment, decisions=decisions, warnings=warnings)
+    study = Study(folder=folder, samples=samples, experiment=experiment, decisions=decisions, warnings=warnings)
+    set_regions(study, read_region_section(folder / "experiment.yaml"))
+    return study
+
+
+def set_regions(study: Study, given) -> None:
+    """``study.regions`` from a ``regions`` mapping (``None``: no region analysis) and the ``reference`` column."""
+
+    from .regions import reference_marks, region_settings
+
+    study.regions = region_settings(given)
+    study.reference_marks = {}
+    if study.regions is None or not study.regions.hotspots:
+        return
+    raw = pd.read_csv(study.folder / "samples.csv", dtype=str, keep_default_na=False)
+    raw.columns = [c.strip() for c in raw.columns]
+    if REFERENCE_COLUMN in raw.columns:
+        values: dict[str, list[str]] = {}
+        for recording, mark in zip(raw["recording"].map(_text), raw[REFERENCE_COLUMN].map(_text)):
+            values.setdefault(recording, []).append(mark)
+        study.reference_marks = reference_marks(values)
 
 
 def is_study_folder(path: Path | str) -> bool:

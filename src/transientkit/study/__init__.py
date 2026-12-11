@@ -57,8 +57,13 @@ def _free_folder(path: Path) -> Path:
 
 
 def analyze_study(folder: Path | str, out_dir: Path | str | None = None, *, config: Mapping | str | Path | None = None,
-                  progress: Callable[[str], None] | None = None, stage_folders: bool = False) -> StudyResult:
-    """Analyse a study folder (see the module docstring); returns the output folder and ``index.html``."""
+                  progress: Callable[[str], None] | None = None, stage_folders: bool = False,
+                  regions: Mapping | None = None) -> StudyResult:
+    """Analyse a study folder (see the module docstring); returns the output folder and ``index.html``.
+
+    Region analyses (layers, hotspots) are asked for in ``experiment.yaml`` under ``regions``, or with ``regions``
+    (the same keys; it replaces that section); see ``study.regions``. They add ``layers/`` and ``hotspots/`` to the
+    series folders read from a video and change nothing else."""
 
     import shutil
 
@@ -73,6 +78,10 @@ def analyze_study(folder: Path | str, out_dir: Path | str | None = None, *, conf
 
     say = progress or (lambda message: None)
     study = load_study(folder)
+    if regions is not None:
+        from .design import set_regions
+
+        set_regions(study, regions)
     stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     out = _free_folder(Path(out_dir) if out_dir else study.folder / f"results_{stamp}")
     out.mkdir(parents=True, exist_ok=True)
@@ -102,7 +111,7 @@ def analyze_study(folder: Path | str, out_dir: Path | str | None = None, *, conf
     say("Statistics page ...")
     write_statistics(out / STATISTICS_DIR, study, work)
     say("Audit ...")
-    write_audit(out / "audit.json", study, work, series["summary"], counts, config)
+    write_audit(out / "audit.json", study, work, series["summary"], counts, config, regions=series.get("regions"))
     report = write_index(out / "index.html", study, out, work, series["folders"])
     if not stage_folders:
         shutil.rmtree(work, ignore_errors=True)
